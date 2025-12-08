@@ -1,0 +1,361 @@
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { supabase } from '../lib/supabase';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+
+export interface MultiplayerPlayer {
+  id: string;
+  name: string;
+  faction: string;
+  color: string;
+  isReady: boolean;
+  isHost: boolean;
+}
+
+export interface MultiplayerRoom {
+  code: string;
+  hostId: string;
+  players: MultiplayerPlayer[];
+  status: 'lobby' | 'in-progress' | 'finished';
+}
+
+interface UseSupabaseMultiplayerReturn {
+  isConnected: boolean;
+  room: MultiplayerRoom | null;
+  playerId: string | null;
+  createRoom: (hostName: string) => Promise<{ roomCode: string; playerId: string }>;
+  joinRoom: (roomCode: string, playerName: string) => Promise<string>;
+  selectFaction: (faction: string, color: string) => Promise<void>;
+  toggleReady: () => Promise<void>;
+  startGame: () => Promise<void>;
+  updateGameState: (gameState: any) => Promise<void>;
+  sendAction: (action: string, data?: any) => Promise<void>;
+  disconnect: () => void;
+}
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return code;
+}
+
+export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
+  const [isConnected, setIsConnected] = useState(false);
+  const [room, setRoom] = useState<MultiplayerRoom | null>(null);
+  const [playerId, setPlayerId] = useState<string | null>(null);
+  const [roomId, setRoomId] = useState<string | null>(null);
+  
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const roomCodeRef = useRef<string | null>(null);
+
+  const createRoom = useCallback(async (hostName: string) => {
+    try {
+      const roomCode = generateRoomCode();
+      
+      // Create room in database
+      const { data: roomData, error: roomError } = await supabase
+        .from('rooms')
+        .insert({
+          code: roomCode,
+          host_id: crypto.randomUUID(),
+          status: 'lobby'
+        })
+        .select()
+        .single();
+
+      if (roomError) throw roomError;
+
+      const hostPlayerId = crypto.randomUUID();
+      
+      // Add host as first player
+      const { error: playerError } = await supabase
+        .from('players')
+        .insert({
+          id: hostPlayerId,
+          room_id: roomData.id,
+          name: hostName,
+          is_host: true,
+          is_ready: false,
+          faction: '',
+          color: ''
+        });
+
+      if (playerError) throw playerError;
+
+      setPlayerId(hostPlayerId);
+      setRoomId(roomData.id);
+      roomCodeRef.current = roomCode;
+      
+      // Subscribe to room updates
+      await subscribeToRoom(roomData.id, roomCode);
+
+      return { roomCode, playerId: hostPlayerId };
+    } catch (error) {
+      console.error('Error creating room:', error);
+      throw error;
+    }
+  }, []);
+
+  const joinRoom = useCallback(async (roomCode: string, playerName: string) => {
+    try {
+      // Find room by code
+      const { data: roomData, error: roomError } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('code', roomCode)
+        .single();
+
+      if (roomError || !roomData) {
+        throw new Error('Room not found');
+      }
+
+      // Check if room is full
+      const { data: existingPlayers } = await supabase
+        .from('players')
+        .select('*')
+        .eq('room_id', roomData.id);
+
+      if (existingPlayers && existingPlayers.length >= roomData.max_players) {
+        throw new Error('Room is full');
+      }
+
+      const newPlayerId = crypto.randomUUID();
+
+      // Add player to room
+      const { error: playerError } = await supabase
+        .from('players')
+        .insert({
+          id: newPlayerId,
+          room_id: roomData.id,
+          name: playerName,
+          is_host: false,
+          is_ready: false,
+          faction: '',
+          color: ''
+        });
+
+      if (playerError) throw playerError;
+
+      setPlayerId(newPlayerId);
+      setRoomId(roomData.id);
+      roomCodeRef.current = roomCode;
+
+      // Subscribe to room updates
+      await subscribeToRoom(roomData.id, roomCode);
+
+      return newPlayerId;
+    } catch (error) {
+      console.error('Error joining room:', error);
+      throw error;
+    }
+  }, []);
+
+  const subscribeToRoom = useCallback(async (roomDbId: string, roomCode: string) => {
+    // Unsubscribe from previous channel if exists
+    if (channelRef.current) {
+      await supabase.removeChannel(channelRef.current);
+    }
+
+    // Create channel for this room
+    const channel = supabase.channel(`room:${roomCode}`, {
+      config: {
+        broadcast: { self: true }
+      }
+    });
+
+    // Listen for player changes
+    channel
+      .on('postgres_changes', 
+        { 
+          event: '*', 
+          schema: 'public', 
+          table: 'players',
+          filter: `room_id=eq.${roomDbId}`
+        }, 
+        async () => {
+          await loadRoomData(roomDbId, roomCode);
+        }
+      )
+      // Listen for game state changes
+      .on('postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'game_states',
+          filter: `room_id=eq.${roomDbId}`
+        },
+        async (payload) => {
+          if (payload.new && 'state_json' in payload.new) {
+            // Emit game state update event
+            window.dispatchEvent(new CustomEvent('gameStateUpdate', {
+              detail: payload.new.state_json
+            }));
+          }
+        }
+      )
+      // Listen for player actions (via broadcast)
+      .on('broadcast', { event: 'player_action' }, (payload) => {
+        window.dispatchEvent(new CustomEvent('playerAction', {
+          detail: payload.payload
+        }));
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setIsConnected(true);
+          loadRoomData(roomDbId, roomCode);
+        }
+      });
+
+    channelRef.current = channel;
+  }, []);
+
+  const loadRoomData = useCallback(async (roomDbId: string, roomCode: string) => {
+    try {
+      // Load room info
+      const { data: roomData } = await supabase
+        .from('rooms')
+        .select('*')
+        .eq('id', roomDbId)
+        .single();
+
+      if (!roomData) return;
+
+      // Load players
+      const { data: playersData } = await supabase
+        .from('players')
+        .select('*')
+        .eq('room_id', roomDbId)
+        .order('joined_at', { ascending: true });
+
+      if (!playersData) return;
+
+      const players: MultiplayerPlayer[] = playersData.map(p => ({
+        id: p.id,
+        name: p.name,
+        faction: p.faction || '',
+        color: p.color || '',
+        isReady: p.is_ready,
+        isHost: p.is_host
+      }));
+
+      setRoom({
+        code: roomCode,
+        hostId: roomData.host_id,
+        players,
+        status: roomData.status
+      });
+    } catch (error) {
+      console.error('Error loading room data:', error);
+    }
+  }, []);
+
+  const selectFaction = useCallback(async (faction: string, color: string) => {
+    if (!playerId || !roomId) return;
+
+    try {
+      await supabase
+        .from('players')
+        .update({ faction, color })
+        .eq('id', playerId);
+    } catch (error) {
+      console.error('Error selecting faction:', error);
+    }
+  }, [playerId, roomId]);
+
+  const toggleReady = useCallback(async () => {
+    if (!playerId || !roomId) return;
+
+    try {
+      const currentPlayer = room?.players.find(p => p.id === playerId);
+      if (!currentPlayer) return;
+
+      await supabase
+        .from('players')
+        .update({ is_ready: !currentPlayer.isReady })
+        .eq('id', playerId);
+    } catch (error) {
+      console.error('Error toggling ready:', error);
+    }
+  }, [playerId, roomId, room]);
+
+  const startGame = useCallback(async () => {
+    if (!roomId) return;
+
+    try {
+      await supabase
+        .from('rooms')
+        .update({ status: 'in-progress' })
+        .eq('id', roomId);
+    } catch (error) {
+      console.error('Error starting game:', error);
+    }
+  }, [roomId]);
+
+  const updateGameState = useCallback(async (gameState: any) => {
+    if (!roomId) return;
+
+    try {
+      // Upsert game state
+      await supabase
+        .from('game_states')
+        .upsert({
+          room_id: roomId,
+          state_json: gameState,
+          updated_at: new Date().toISOString()
+        }, {
+          onConflict: 'room_id'
+        });
+    } catch (error) {
+      console.error('Error updating game state:', error);
+    }
+  }, [roomId]);
+
+  const sendAction = useCallback(async (action: string, data: any = {}) => {
+    if (!channelRef.current || !playerId) return;
+
+    try {
+      await channelRef.current.send({
+        type: 'broadcast',
+        event: 'player_action',
+        payload: { playerId, action, data }
+      });
+    } catch (error) {
+      console.error('Error sending action:', error);
+    }
+  }, [playerId]);
+
+  const disconnect = useCallback(() => {
+    if (channelRef.current) {
+      supabase.removeChannel(channelRef.current);
+      channelRef.current = null;
+    }
+    setIsConnected(false);
+    setRoom(null);
+    setPlayerId(null);
+    setRoomId(null);
+    roomCodeRef.current = null;
+  }, []);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      disconnect();
+    };
+  }, [disconnect]);
+
+  return {
+    isConnected,
+    room,
+    playerId,
+    createRoom,
+    joinRoom,
+    selectFaction,
+    toggleReady,
+    startGame,
+    updateGameState,
+    sendAction,
+    disconnect
+  };
+}
