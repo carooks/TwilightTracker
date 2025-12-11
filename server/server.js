@@ -21,7 +21,8 @@ app.use(cors(corsOptions));
 app.use(express.json());
 
 const PORT = process.env.PORT || 3001;
-const WS_PORT = process.env.WS_PORT || 3002;
+// Use same port for WebSocket in production (Railway requirement)
+const WS_PORT = process.env.PORT || 3002;
 const HARDWARE_PORT = process.env.HARDWARE_PORT || 4000; // Port for hardware bridge
 
 // Store active game rooms
