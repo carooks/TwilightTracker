@@ -24,6 +24,20 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 3001;
 
+// Root endpoint for Railway to detect the service
+app.get('/', (req, res) => {
+  res.json({ 
+    status: 'ok', 
+    service: 'Twilight Tracker API',
+    version: '1.0.0',
+    endpoints: {
+      health: '/health',
+      rooms: '/api/rooms/*',
+      hardware: '/api/button, /api/register-controller'
+    }
+  });
+});
+
 // Store active game rooms
 const rooms = new Map();
 // Map connection to room and player
