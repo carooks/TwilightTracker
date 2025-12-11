@@ -1,4 +1,4 @@
-import { useState } from 'react';
+﻿import { useState } from 'react';
 // @ts-ignore
 import QRCode from 'react-qr-code';
 import { MultiplayerPlayer } from '../hooks/useSupabaseMultiplayer';
@@ -21,8 +21,24 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
     setTimeout(() => setCopied(false), 2000);
   };
   
-  const readyCount = players.filter(p => p.isReady).length;
-  const canStart = players.length >= 2 && readyCount === players.length;
+  // Filter out the host if they haven't joined as a player (empty name)
+  const actualPlayers = players.filter(p => !p.isHost || p.faction);
+  const readyCount = actualPlayers.filter(p => p.isReady).length;
+  const canStart = actualPlayers.length >= 2 && readyCount === actualPlayers.length;
+  
+  // Debug logging
+  console.log('HostLobby render:', {
+    totalPlayers: players.length,
+    actualPlayers: actualPlayers.length,
+    readyCount,
+    canStart,
+    playersDetail: players.map(p => ({
+      name: p.name,
+      faction: p.faction,
+      isReady: p.isReady,
+      isHost: p.isHost
+    }))
+  });
   
   return (
     <div style={{
@@ -52,7 +68,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
             marginBottom: '8px',
             textShadow: '0 0 20px rgba(251, 191, 36, 0.5)',
           }}>
-            🎮 Multiplayer Lobby
+             Multiplayer Lobby
           </h1>
           <p style={{ color: '#94a3b8', fontSize: '14px' }}>
             Scan the QR code or enter the room code to join
@@ -132,7 +148,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
               style={{
                 backgroundColor: copied ? '#10b981' : '#1e293b',
                 color: copied ? 'white' : '#fbbf24',
-                border: `2px solid ${copied ? '#10b981' : '#fbbf24'}`,
+                border: `2px solid `,
                 borderRadius: '8px',
                 padding: '12px 24px',
                 fontSize: '14px',
@@ -141,7 +157,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
                 transition: 'all 0.2s',
               }}
             >
-              {copied ? '✓ Copied!' : '📋 Copy Code'}
+              {copied ? ' Copied!' : ' Copy Code'}
             </button>
           </div>
         </div>
@@ -164,17 +180,17 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
               fontWeight: '600',
               color: '#fbbf24',
             }}>
-              Players ({players.length})
+              Players ({actualPlayers.length})
             </h3>
             <div style={{
               color: '#94a3b8',
               fontSize: '14px',
             }}>
-              {readyCount}/{players.length} ready
+              {readyCount}/{actualPlayers.length} ready
             </div>
           </div>
 
-          {players.length === 0 ? (
+          {actualPlayers.length === 0 ? (
             <div style={{
               textAlign: 'center',
               color: '#64748b',
@@ -189,7 +205,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
               flexDirection: 'column',
               gap: '12px',
             }}>
-              {players.map((player) => (
+              {actualPlayers.map((player) => (
                 <div
                   key={player.id}
                   style={{
@@ -199,7 +215,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
                     backgroundColor: '#0b1020',
                     padding: '12px 16px',
                     borderRadius: '8px',
-                    border: player.isReady ? '2px solid #10b981' : '2px solid #334155',
+                    border: `2px solid `,
                   }}
                 >
                   <div style={{
@@ -207,45 +223,45 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
                     alignItems: 'center',
                     gap: '12px',
                   }}>
-                    {player.color && (
-                      <div style={{
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: '50%',
-                        backgroundColor: player.color,
-                        border: '2px solid #fff',
-                      }} />
-                    )}
-                    <div>
-                      <div style={{
-                        color: '#f1f5f9',
-                        fontWeight: '600',
-                      }}>
-                        {player.name}
-                      </div>
-                      {player.faction && (
-                        <div style={{
-                          color: '#94a3b8',
+                    <span style={{
+                      fontWeight: '600',
+                      color: player.color || '#94a3b8',
+                    }}>
+                      {player.name}
+                      {player.isHost && (
+                        <span style={{
+                          marginLeft: '8px',
                           fontSize: '12px',
+                          color: '#fbbf24',
                         }}>
-                          {player.faction}
-                        </div>
+                          
+                        </span>
                       )}
-                    </div>
+                    </span>
+                    {player.faction && (
+                      <span style={{
+                        fontSize: '12px',
+                        color: '#94a3b8',
+                      }}>
+                         {player.faction}
+                      </span>
+                    )}
                   </div>
-                  
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}>
+                  <div>
                     {player.isReady ? (
                       <span style={{
                         color: '#10b981',
-                        fontWeight: '600',
                         fontSize: '14px',
+                        fontWeight: '600',
                       }}>
                         ✓ Ready
+                      </span>
+                    ) : player.faction ? (
+                      <span style={{
+                        color: '#f59e0b',
+                        fontSize: '14px',
+                      }}>
+                        Confirming...
                       </span>
                     ) : (
                       <span style={{
@@ -297,7 +313,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
             style={{
               backgroundColor: canStart ? '#fbbf24' : '#334155',
               color: canStart ? '#050814' : '#64748b',
-              border: `2px solid ${canStart ? '#fbbf24' : '#334155'}`,
+              border: `2px solid `,
               borderRadius: '8px',
               padding: '12px 32px',
               fontSize: '16px',
@@ -317,11 +333,11 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
               }
             }}
           >
-            🚀 Start Game
+             Start Game
           </button>
         </div>
 
-        {!canStart && players.length > 0 && (
+        {!canStart && actualPlayers.length > 0 && (
           <p style={{
             textAlign: 'center',
             color: '#64748b',
@@ -329,7 +345,7 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
             marginTop: '16px',
             fontStyle: 'italic',
           }}>
-            {players.length < 2 
+            {actualPlayers.length < 2 
               ? 'Need at least 2 players to start'
               : 'Waiting for all players to be ready'}
           </p>

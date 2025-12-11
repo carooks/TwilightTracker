@@ -1,0 +1,168 @@
+{
+  "count": 15,
+  "units": [
+    {
+      "name": "War Sun (RRRY)",
+      "attack": 3,
+      "defense": null,
+      "hp": 2,
+      "cost": 12,
+      "capacity": 6,
+      "move": 2,
+      "notes": "Sustain Damage; Bombardment 3; Planetary Shield",
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Cruiser",
+      "attack": 7,
+      "defense": null,
+      "hp": 1,
+      "cost": 2,
+      "capacity": null,
+      "move": 2,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Cruiser II (GYR)",
+      "attack": 6,
+      "defense": null,
+      "hp": 1,
+      "cost": 2,
+      "capacity": 1,
+      "move": 3,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Dreadnought",
+      "attack": 5,
+      "defense": null,
+      "hp": 2,
+      "cost": 4,
+      "capacity": 1,
+      "move": 1,
+      "notes": "Sustain Damage; Bombardment 5",
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Dreadnought II (BBY)",
+      "attack": 5,
+      "defense": null,
+      "hp": 2,
+      "cost": 4,
+      "capacity": 1,
+      "move": 2,
+      "notes": "Sustain Damage; Bombardment 5",
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Destroyer",
+      "attack": 9,
+      "defense": null,
+      "hp": 1,
+      "cost": 1,
+      "capacity": null,
+      "move": 2,
+      "notes": "Anti-fighter barrage 9",
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Destroyer II (RR)",
+      "attack": 8,
+      "defense": null,
+      "hp": 1,
+      "cost": 1,
+      "capacity": null,
+      "move": 2,
+      "notes": "Anti-fighter barrage 6",
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Carrier",
+      "attack": 9,
+      "defense": null,
+      "hp": 1,
+      "cost": 3,
+      "capacity": 4,
+      "move": 1,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Carrier II (BB)",
+      "attack": 9,
+      "defense": null,
+      "hp": 1,
+      "cost": 3,
+      "capacity": 6,
+      "move": 2,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Fighter",
+      "attack": 9,
+      "defense": null,
+      "hp": 1,
+      "cost": 1,
+      "capacity": null,
+      "move": null,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Fighter II (GB)",
+      "attack": 8,
+      "defense": null,
+      "hp": 1,
+      "cost": 1,
+      "capacity": null,
+      "move": 2,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Infantry",
+      "attack": 8,
+      "defense": null,
+      "hp": 1,
+      "cost": 1,
+      "capacity": null,
+      "move": null,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Infantry II (GG)",
+      "attack": 7,
+      "defense": null,
+      "hp": 1,
+      "cost": 1,
+      "capacity": null,
+      "move": null,
+      "notes": null,
+      "sourceSheet": "Technology"
+    },
+    {
+      "name": "Fighter Prototype",
+      "attack": null,
+      "defense": null,
+      "hp": null,
+      "cost": null,
+      "capacity": null,
+      "notes": null,
+      "sourceSheet": "Action Cards"
+    },
+    {
+      "name": "Fighter Conscription",
+      "attack": null,
+      "defense": null,
+      "hp": null,
+      "cost": null,
+      "capacity": null,
+      "notes": null,
+      "sourceSheet": "Action Cards"
+    }
+  ]
+}

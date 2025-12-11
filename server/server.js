@@ -4,16 +4,31 @@ import { v4 as uuidv4 } from 'uuid';
 import cors from 'cors';
 
 const app = express();
-app.use(cors());
+
+// CORS configuration for production
+const corsOptions = {
+  origin: process.env.NODE_ENV === 'production' 
+    ? [
+        'https://your-netlify-site.netlify.app', // Replace with your Netlify URL
+        /\.netlify\.app$/, // Allow all Netlify preview deploys
+      ]
+    : '*', // Allow all origins in development
+  credentials: true,
+};
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
-const PORT = 3001;
-const WS_PORT = 3002;
+const PORT = process.env.PORT || 3001;
+const WS_PORT = process.env.WS_PORT || 3002;
+const HARDWARE_PORT = process.env.HARDWARE_PORT || 4000; // Port for hardware bridge
 
 // Store active game rooms
 const rooms = new Map();
 // Map connection to room and player
 const connections = new Map();
+// Hardware controller bindings: controllerId -> { [playerSlot: number]: playerId }
+const controllerBindings = new Map();
 
 // Generate a simple 6-character room code
 function generateRoomCode() {
@@ -197,11 +212,159 @@ function broadcastToRoom(roomCode, message, exclude = null) {
   });
 }
 
+// ============================================================================
+// HARDWARE BRIDGE ENDPOINTS
+// ============================================================================
+
+// Store connected hardware bridge WebSocket clients
+const hardwareClients = new Set();
+
+// Health check
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', timestamp: Date.now() });
+});
+
+// Register controller bindings (called by host UI)
+app.post('/api/register-controller', (req, res) => {
+  const { controllerId, playerBindings } = req.body;
+
+  if (!controllerId || typeof controllerId !== 'string') {
+    return res.status(400).json({ error: 'controllerId must be a non-empty string' });
+  }
+
+  if (!playerBindings || typeof playerBindings !== 'object') {
+    return res.status(400).json({ error: 'playerBindings must be an object' });
+  }
+
+  // Store the bindings
+  controllerBindings.set(controllerId, playerBindings);
+  
+  console.log(`[HARDWARE] Registered controller ${controllerId}:`, playerBindings);
+
+  // Broadcast to hardware clients
+  broadcastToHardwareClients({
+    type: 'CONTROLLER_BOUND',
+    controllerId,
+    playerBindings,
+    timestamp: Date.now(),
+  });
+
+  res.json({ ok: true, controllerId, playerBindings });
+});
+
+// Receive button presses from nRF app
+app.post('/api/button', (req, res) => {
+  const { controllerId, playerSlot, action, timestamp } = req.body;
+
+  if (!controllerId) {
+    return res.status(400).json({ error: 'controllerId is required' });
+  }
+
+  if (playerSlot === undefined || playerSlot === null) {
+    return res.status(400).json({ error: 'playerSlot is required' });
+  }
+
+  if (!action) {
+    return res.status(400).json({ error: 'action is required' });
+  }
+
+  // Look up player bindings for this controller
+  const playerBindings = controllerBindings.get(controllerId) || {};
+  const playerId = playerBindings[playerSlot] || null;
+
+  console.log(`[HARDWARE] Button press: controller=${controllerId}, slot=${playerSlot}, action=${action}, player=${playerId}`);
+
+  // Broadcast to all hardware bridge clients
+  broadcastToHardwareClients({
+    type: action, // e.g. "ADVANCE_TURN" or "PASS"
+    controllerId,
+    playerSlot,
+    playerId,
+    timestamp: timestamp || Date.now(),
+  });
+
+  res.json({ ok: true });
+});
+
+// Debug endpoint - view all bindings
+app.get('/api/bindings', (req, res) => {
+  const bindings = {};
+  controllerBindings.forEach((value, key) => {
+    bindings[key] = value;
+  });
+  res.json({ bindings, count: controllerBindings.size });
+});
+
+// Broadcast message to all hardware bridge WebSocket clients
+function broadcastToHardwareClients(message) {
+  const messageStr = JSON.stringify(message);
+  let sent = 0;
+  
+  hardwareClients.forEach((ws) => {
+    if (ws.readyState === 1) { // WebSocket.OPEN
+      ws.send(messageStr);
+      sent++;
+    }
+  });
+  
+  console.log(`[HARDWARE WS] Broadcast to ${sent} clients:`, message.type);
+}
+
+// ============================================================================
+// HARDWARE BRIDGE WEBSOCKET SERVER (on port 4000)
+// ============================================================================
+
+const hardwareWss = new WebSocketServer({ port: HARDWARE_PORT });
+
+hardwareWss.on('connection', (ws) => {
+  console.log('[HARDWARE WS] Client connected');
+  hardwareClients.add(ws);
+
+  // Send hello message
+  ws.send(JSON.stringify({ type: 'HELLO', message: 'Hardware bridge connected', timestamp: Date.now() }));
+
+  ws.on('message', (message) => {
+    try {
+      const data = JSON.parse(message.toString());
+      console.log('[HARDWARE WS] Received:', data);
+      
+      // Echo back for testing, or handle specific messages
+      if (data.type === 'HELLO') {
+        ws.send(JSON.stringify({ type: 'HELLO', message: 'PONG', timestamp: Date.now() }));
+      }
+    } catch (error) {
+      console.error('[HARDWARE WS] Error parsing message:', error);
+    }
+  });
+
+  ws.on('close', () => {
+    console.log('[HARDWARE WS] Client disconnected');
+    hardwareClients.delete(ws);
+  });
+
+  ws.on('error', (error) => {
+    console.error('[HARDWARE WS] WebSocket error:', error);
+    hardwareClients.delete(ws);
+  });
+});
+
+// ============================================================================
+// START SERVERS
+// ============================================================================
+
 // Start HTTP server
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`[HTTP] Server running on http://localhost:${PORT}`);
   console.log(`[WS] WebSocket server running on ws://localhost:${WS_PORT}`);
+  console.log(`[HARDWARE WS] Hardware bridge WebSocket running on ws://localhost:${HARDWARE_PORT}`);
+  console.log(`[HARDWARE API] Hardware REST endpoints available on http://localhost:${PORT}`);
+  console.log('');
+  console.log('💡 For networked access, players can connect to:');
+  console.log(`   Hardware WS: ws://<YOUR-IP>:${HARDWARE_PORT}/ws`);
+  console.log(`   Hardware API: http://<YOUR-IP>:${PORT}`);
+  console.log('');
   console.log('Ready for multiplayer connections! 🎮');
+  console.log('Ready for hardware controllers! 🕹️');
 });
 
 // Cleanup old rooms every hour

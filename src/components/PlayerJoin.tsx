@@ -1,13 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 interface PlayerJoinProps {
   onJoin: (roomCode: string, playerName: string) => void;
   onBack: () => void;
+  initialRoomCode?: string;
 }
 
-export function PlayerJoin({ onJoin, onBack }: PlayerJoinProps) {
-  const [roomCode, setRoomCode] = useState('');
+export function PlayerJoin({ onJoin, onBack, initialRoomCode }: PlayerJoinProps) {
+  const [roomCode, setRoomCode] = useState(initialRoomCode || '');
   const [playerName, setPlayerName] = useState('');
+
+  // Update room code if initialRoomCode changes
+  useEffect(() => {
+    if (initialRoomCode) {
+      setRoomCode(initialRoomCode);
+    }
+  }, [initialRoomCode]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,6 +61,21 @@ export function PlayerJoin({ onJoin, onBack }: PlayerJoinProps) {
 
         {/* Form */}
         <form onSubmit={handleSubmit}>
+          {initialRoomCode && (
+            <div style={{
+              marginBottom: '16px',
+              padding: '12px',
+              background: 'rgba(20, 184, 166, 0.1)',
+              borderRadius: '8px',
+              border: '1px solid rgba(20, 184, 166, 0.3)',
+              textAlign: 'center',
+            }}>
+              <div style={{ fontSize: '12px', color: '#14b8a6', fontWeight: '600' }}>
+                ✓ Room code detected from link
+              </div>
+            </div>
+          )}
+          
           <div style={{ marginBottom: '24px' }}>
             <label style={{
               display: 'block',
@@ -82,7 +105,7 @@ export function PlayerJoin({ onJoin, onBack }: PlayerJoinProps) {
                 color: '#14b8a6',
                 textTransform: 'uppercase',
               }}
-              autoFocus
+              autoFocus={!initialRoomCode}
             />
           </div>
 

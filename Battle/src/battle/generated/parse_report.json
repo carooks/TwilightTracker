@@ -1,0 +1,33 @@
+{
+  "cheatSheets": [
+    {
+      "sheet": "Technology",
+      "rows": 13
+    },
+    {
+      "sheet": "Action Cards",
+      "rows": 106
+    },
+    {
+      "sheet": "Planets (old)",
+      "rows": 33
+    },
+    {
+      "sheet": "Action Cards (old)",
+      "rows": 59
+    },
+    {
+      "sheet": "Planets",
+      "rows": 55
+    },
+    {
+      "sheet": "Exploration and Relics",
+      "rows": 59
+    },
+    {
+      "sheet": "Planet Lore",
+      "rows": 28
+    }
+  ],
+  "refSheets": []
+}

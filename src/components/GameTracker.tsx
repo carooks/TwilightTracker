@@ -1,7 +1,10 @@
 import { useState, useCallback } from 'react';
-import { GameState, Objective, Battle, Turn } from '../types';
+import { GameState, Objective, Battle, Turn, Agenda } from '../types';
 import { useGameTimer, formatTime } from '../hooks/useGameTimer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import { useHardwareBridge } from '../hooks/useHardwareBridge';
+import { useAudio } from '../hooks/useAudio';
+import { useControllerBindings } from '../hooks/useControllerBindings';
 import { PlayerRow } from './PlayerRow';
 import { ObjectivesModal } from './ObjectivesModal';
 import { PhaseSelector } from './PhaseSelector';
@@ -13,8 +16,20 @@ import { QuickStats } from './QuickStats';
 import { KeyboardShortcutsHelp } from './KeyboardShortcutsHelp';
 import { RulebookViewer } from './RulebookViewer';
 import { QuickReferenceCard } from './QuickReferenceCard';
-import { EndGameModal } from './EndGameModal';
+import { EndGameAwardsModal } from './EndGameAwardsModal';
 import { ObjectiveLibrary, ObjectiveCard } from './ObjectiveLibrary';
+import { StrategyPhasePanel } from './StrategyPhasePanel';
+import { StatusPhasePanel } from './StatusPhasePanel';
+import { AgendaPhasePanel } from './AgendaPhasePanel';
+import { HardwareControllerPanel } from './HardwareControllerPanel';
+import { ObjectiveNotifications } from './ObjectiveNotifications';
+import {
+  allStrategyCardsAssigned,
+  allPlayersPassed,
+  getNextActivePlayerIndex,
+  resetPlayerPasses,
+  deriveTurnOrder,
+} from '../gameLogic';
 
 interface GameTrackerProps {
   gameState: GameState;
@@ -54,6 +69,11 @@ export function GameTracker({
     playerId: string | null;
     mode: 'score' | 'browse';
   }>({ playerId: null, mode: 'browse' });
+  const [hardwareEnabled, setHardwareEnabled] = useState(false);
+  
+  const audio = useAudio();
+  const controllerBindingsHook = useControllerBindings({ enabled: hardwareEnabled });
+  const controllerBindings = controllerBindingsHook.bindings;
 
   const { totalGameTimeMs, currentTurnTimeMs } = useGameTimer(
     gameState.gameStartTime,
@@ -61,7 +81,26 @@ export function GameTracker({
     gameState.isGameActive
   );
 
-  const currentPlayer = gameState.players[gameState.currentPlayerIndex];
+  // Get current player - respect turn order in Action phase
+  const getCurrentPlayer = () => {
+    if (gameState.currentPhase === 'Action' && gameState.turnOrder.length > 0) {
+      const currentPlayerId = gameState.turnOrder[gameState.currentPlayerIndex];
+      return gameState.players.find(p => p.id === currentPlayerId) || gameState.players[0];
+    }
+    return gameState.players[gameState.currentPlayerIndex];
+  };
+  const currentPlayer = getCurrentPlayer();
+
+  // Get ordered players for display - respect turn order in Action phase
+  const getOrderedPlayers = () => {
+    if (gameState.currentPhase === 'Action' && gameState.turnOrder.length > 0) {
+      return gameState.turnOrder.map(playerId => 
+        gameState.players.find(p => p.id === playerId)
+      ).filter(p => p !== undefined);
+    }
+    return gameState.players;
+  };
+  const orderedPlayers = getOrderedPlayers();
 
   // Save state to history before making changes
   const saveToHistory = useCallback((action: string) => {
@@ -123,6 +162,8 @@ export function GameTracker({
   const handleEndTurn = () => {
     if (!gameState.currentTurnStartTime) return;
 
+    audio.play('turn-change', { volume: 0.6 });
+
     const now = Date.now();
     const turnDuration = now - gameState.currentTurnStartTime;
     const updatedPlayers = [...gameState.players];
@@ -150,10 +191,43 @@ export function GameTracker({
       },
     };
 
-    // Advance to next player
-    const nextPlayerIndex =
-      (gameState.currentPlayerIndex + 1) % gameState.players.length;
-    const nextPlayer = gameState.players[nextPlayerIndex];
+    // Advance to next player - use phase-aware logic
+    let nextPlayerIndex: number;
+    if (gameState.currentPhase === 'Action' && gameState.turnOrder.length > 0) {
+      // In Action Phase, use turn order and skip passed players
+      const turnOrderLength = gameState.turnOrder.length;
+      let attempts = 0;
+      nextPlayerIndex = (gameState.currentPlayerIndex + 1) % turnOrderLength;
+      
+      // Find next non-passed player in turn order
+      while (attempts < turnOrderLength) {
+        const playerId = gameState.turnOrder[nextPlayerIndex];
+        const player = updatedPlayers.find(p => p.id === playerId);
+        if (player && !player.hasPassed) {
+          break;
+        }
+        nextPlayerIndex = (nextPlayerIndex + 1) % turnOrderLength;
+        attempts++;
+      }
+      
+      // If all passed, stay on current player
+      if (attempts >= turnOrderLength) {
+        nextPlayerIndex = gameState.currentPlayerIndex;
+      }
+    } else {
+      // Normal round-robin for other phases
+      nextPlayerIndex = (gameState.currentPlayerIndex + 1) % gameState.players.length;
+    }
+
+    // Get next player name for toast
+    let nextPlayerName = 'Unknown';
+    if (gameState.currentPhase === 'Action' && gameState.turnOrder.length > 0) {
+      const nextPlayerId = gameState.turnOrder[nextPlayerIndex];
+      const nextPlayerData = updatedPlayers.find(p => p.id === nextPlayerId);
+      nextPlayerName = nextPlayerData?.name || 'Unknown';
+    } else {
+      nextPlayerName = gameState.players[nextPlayerIndex]?.name || 'Unknown';
+    }
 
     saveToHistory('End turn');
 
@@ -171,8 +245,10 @@ export function GameTracker({
     
     if (avgTurnTime > 0 && turnDuration > avgTurnTime * 1.5) {
       toast.warning(`That was a long turn! (${formatTime(turnDuration)})`);
+    } else if (gameState.currentPhase === 'Action' && allPlayersPassed(updatedPlayers)) {
+      toast.info(`${currentPlayerData.name}'s turn ended. All players have passed!`);
     } else {
-      toast.success(`${currentPlayerData.name}'s turn ended. ${nextPlayer.name} is up!`);
+      toast.success(`${currentPlayerData.name}'s turn ended. ${nextPlayerName} is up!`);
     }
   };
 
@@ -197,10 +273,20 @@ export function GameTracker({
       vpSnapshot[p.id] = p.victoryPoints;
     });
 
+    // Reset player pass states for new round
+    const resetPlayers = resetPlayerPasses(gameState.players);
+
     saveToHistory(`Next round (${gameState.currentRound + 1})`);
 
     onUpdateGameState({
       currentRound: gameState.currentRound + 1,
+      players: resetPlayers,
+      currentPhase: 'Strategy',
+      mecaxTaken: false,
+      custodiansClaimed: false,
+      agendaUnlocked: false,
+      currentPlayerIndex: 0,
+      currentTurnStartTime: null,
       vpHistory: [
         ...gameState.vpHistory,
         {
@@ -212,6 +298,329 @@ export function GameTracker({
 
     toast.info(`Round ${gameState.currentRound + 1} started!`);
   }, [gameState.currentRound, gameState.players, gameState.vpHistory, onUpdateGameState, saveToHistory, toast]);
+
+  // ===== PHASE FLOW HANDLERS =====
+
+  // Update strategy card for a player
+  const handleUpdateStrategyCard = useCallback((playerId: string, card: string) => {
+    const updatedPlayers = gameState.players.map(p => 
+      p.id === playerId ? { ...p, strategyCard: card } : p
+    );
+    
+    onUpdateGameState({ players: updatedPlayers });
+  }, [gameState.players, onUpdateGameState]);
+
+  // Begin Action Phase after Strategy Phase
+  const handleBeginActionPhase = useCallback(() => {
+    if (!allStrategyCardsAssigned(gameState.players)) {
+      toast.error('All players must be assigned strategy cards first!');
+      return;
+    }
+
+    const newTurnOrder = deriveTurnOrder(gameState.players);
+    const resetPlayers = resetPlayerPasses(gameState.players);
+
+    saveToHistory('Begin Action Phase');
+    handlePhaseChange('Action');
+    
+    onUpdateGameState({
+      players: resetPlayers,
+      turnOrder: newTurnOrder,
+      currentPlayerIndex: 0, // Start with first player in turn order
+      currentTurnStartTime: null,
+    });
+
+    toast.success('Action Phase started! Turn order determined by strategy cards.');
+  }, [gameState.players, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
+
+  // Player passes in Action Phase
+  const handlePass = useCallback(() => {
+    const updatedPlayers = gameState.players.map(p =>
+      p.id === currentPlayer.id ? { ...p, hasPassed: true } : p
+    );
+
+    // End current turn if active
+    if (gameState.currentTurnStartTime) {
+      const now = Date.now();
+      const turnDuration = now - gameState.currentTurnStartTime;
+
+      // Create turn record
+      const newTurn: Turn = {
+        id: `turn_${now}_${Math.random()}`,
+        playerId: currentPlayer.id,
+        roundNumber: gameState.currentRound,
+        phase: gameState.currentPhase,
+        startTime: gameState.currentTurnStartTime,
+        endTime: now,
+        durationMs: turnDuration,
+      };
+
+      // Update player stats
+      const playerIndex = gameState.players.findIndex(p => p.id === currentPlayer.id);
+      updatedPlayers[playerIndex] = {
+        ...updatedPlayers[playerIndex],
+        totalTurns: updatedPlayers[playerIndex].totalTurns + 1,
+        totalTimeMs: updatedPlayers[playerIndex].totalTimeMs + turnDuration,
+        timeByPhase: {
+          ...updatedPlayers[playerIndex].timeByPhase,
+          [gameState.currentPhase]: updatedPlayers[playerIndex].timeByPhase[gameState.currentPhase] + turnDuration,
+        },
+      };
+
+      // Find next active player
+      const nextIndex = getNextActivePlayerIndex({ ...gameState, players: updatedPlayers });
+
+      saveToHistory(`${currentPlayer.name} passed`);
+
+      onUpdateGameState({
+        players: updatedPlayers,
+        currentPlayerIndex: nextIndex >= 0 ? nextIndex : gameState.currentPlayerIndex,
+        currentTurnStartTime: null,
+        turns: [...gameState.turns, newTurn],
+      });
+
+      toast.warning(`${currentPlayer.name} has passed!`);
+      
+      // Check if all players have passed
+      if (allPlayersPassed(updatedPlayers)) {
+        setTimeout(() => {
+          toast.info('All players have passed! Ready to proceed to Status Phase.');
+        }, 500);
+      }
+    } else {
+      // No active turn, just mark as passed
+      saveToHistory(`${currentPlayer.name} passed`);
+      
+      onUpdateGameState({
+        players: updatedPlayers,
+      });
+
+      toast.warning(`${currentPlayer.name} has passed!`);
+    }
+  }, [gameState, currentPlayer, onUpdateGameState, saveToHistory, toast]);
+
+  // ============================================================================
+  // HARDWARE CONTROLLER INTEGRATION
+  // ============================================================================
+
+  // Hardware bridge callbacks
+  const handleHardwareAdvanceTurn = useCallback(({ controllerId, playerSlot, playerId }: { controllerId: string; playerSlot?: number; playerId?: string | null }) => {
+    console.log('[Hardware] ADVANCE_TURN received:', { controllerId, playerSlot, playerId });
+
+    // Resolve playerId from bindings if needed
+    const binding = controllerBindings[controllerId ?? ''];
+    const mappedPlayerId = playerId || binding?.[playerSlot ?? -1];
+
+    if (!mappedPlayerId) {
+      console.warn('[Hardware] Could not resolve playerId for button press');
+      return;
+    }
+
+    // Get current active player ID
+    const activePlayerId = getCurrentPlayer()?.id;
+
+    // Only advance turn if the button press is from the active player
+    if (mappedPlayerId === activePlayerId) {
+      console.log('[Hardware] Button press matches active player, advancing turn');
+      
+      // If turn is already started, end it. Otherwise, start it.
+      if (gameState.currentTurnStartTime) {
+        handleEndTurn();
+      } else {
+        handleStartTurn();
+      }
+    } else {
+      console.log('[Hardware] Button press from non-active player, ignoring', {
+        buttonPlayerId: mappedPlayerId,
+        activePlayerId,
+      });
+    }
+  }, [controllerBindings, gameState.currentTurnStartTime, getCurrentPlayer, handleEndTurn, handleStartTurn]);
+
+  const handleHardwarePass = useCallback(({ controllerId, playerSlot, playerId }: { controllerId: string; playerSlot?: number; playerId?: string | null }) => {
+    console.log('[Hardware] PASS received:', { controllerId, playerSlot, playerId });
+
+    // Resolve playerId from bindings
+    const binding = controllerBindings[controllerId ?? ''];
+    const mappedPlayerId = playerId || binding?.[playerSlot ?? -1];
+
+    if (!mappedPlayerId) {
+      console.warn('[Hardware] Could not resolve playerId for PASS');
+      return;
+    }
+
+    // Get current active player ID
+    const activePlayerId = getCurrentPlayer()?.id;
+
+    // Only allow pass if it's from the active player
+    if (mappedPlayerId === activePlayerId) {
+      console.log('[Hardware] PASS from active player, executing pass');
+      handlePass();
+    } else {
+      console.log('[Hardware] PASS from non-active player, ignoring');
+    }
+  }, [controllerBindings, getCurrentPlayer, handlePass]);
+
+  const handleControllerBound = useCallback((controllerId: string, playerBindings: Record<number, string>) => {
+    console.log('[Hardware] Controller bound:', controllerId, playerBindings);
+    
+    // Update using the persistent hook
+    controllerBindingsHook.saveBindings({
+      ...controllerBindings,
+      [controllerId]: playerBindings,
+    });
+
+    toast.success(`Controller ${controllerId} bound to players`);
+  }, [toast, controllerBindings, controllerBindingsHook]);
+
+  // Use hardware bridge hook
+  const { isConnected: hardwareConnected } = useHardwareBridge({
+    onAdvanceTurn: handleHardwareAdvanceTurn,
+    onPass: handleHardwarePass,
+    onControllerBound: handleControllerBound,
+    enabled: hardwareEnabled,
+  });
+
+  // Register controller binding
+  const handleBindController = useCallback((controllerId: string, playerBindings: Record<number, string>) => {
+    controllerBindingsHook.saveBindings({
+      ...controllerBindings,
+      [controllerId]: playerBindings,
+    });
+  }, [controllerBindings, controllerBindingsHook]);
+
+  // ============================================================================
+  // END HARDWARE CONTROLLER INTEGRATION
+  // ============================================================================
+
+  // Proceed to Status Phase
+  const handleProceedToStatus = useCallback(() => {
+    if (!allPlayersPassed(gameState.players)) {
+      toast.error('Not all players have passed yet!');
+      return;
+    }
+
+    saveToHistory('Proceed to Status Phase');
+    handlePhaseChange('Status');
+    
+    toast.success('Status Phase started!');
+  }, [gameState.players, saveToHistory, handlePhaseChange, toast]);
+
+  // Toggle Mecatol Rex / Custodians
+  const handleToggleMecaxCustodians = useCallback(() => {
+    const newValue = !gameState.custodiansClaimed;
+    
+    onUpdateGameState({
+      mecaxTaken: newValue,
+      custodiansClaimed: newValue,
+      agendaUnlocked: newValue,
+    });
+
+    if (newValue) {
+      toast.success('Mecatol Rex controlled & Custodians claimed! Agenda Phase unlocked.');
+    } else {
+      toast.info('Mecatol/Custodians reset. Agenda Phase locked.');
+    }
+  }, [gameState.custodiansClaimed, onUpdateGameState, toast]);
+
+  // Proceed to Agenda Phase
+  const handleProceedToAgenda = useCallback(() => {
+    if (!gameState.agendaUnlocked) {
+      toast.error('Agenda Phase not unlocked! Need Mecatol Rex & Custodians.');
+      return;
+    }
+
+    saveToHistory('Proceed to Agenda Phase');
+    handlePhaseChange('Agenda');
+    
+    toast.success('Agenda Phase started!');
+  }, [gameState.agendaUnlocked, saveToHistory, handlePhaseChange, toast]);
+
+  // Add agenda
+  const handleAddAgenda = useCallback((title: string, type: 'Law' | 'Directive' | 'Other', result: string) => {
+    const newAgenda: Agenda = {
+      id: `agenda_${Date.now()}_${Math.random()}`,
+      roundNumber: gameState.currentRound,
+      title,
+      type,
+      result,
+      timestamp: Date.now(),
+    };
+
+    onUpdateGameState({
+      agendas: [...gameState.agendas, newAgenda],
+    });
+
+    toast.success(`Agenda "${title}" added!`);
+  }, [gameState.currentRound, gameState.agendas, onUpdateGameState, toast]);
+
+  // End Agenda Phase and start next round
+  const handleEndAgendaPhase = useCallback(() => {
+    // Capture VP snapshot
+    const vpSnapshot: Record<string, number> = {};
+    gameState.players.forEach((p) => {
+      vpSnapshot[p.id] = p.victoryPoints;
+    });
+
+    // Reset phase flow state for new round
+    const resetPlayers = resetPlayerPasses(gameState.players);
+
+    saveToHistory(`End Agenda / Start Round ${gameState.currentRound + 1}`);
+    handlePhaseChange('Strategy');
+
+    onUpdateGameState({
+      currentRound: gameState.currentRound + 1,
+      players: resetPlayers,
+      mecaxTaken: false,
+      custodiansClaimed: false,
+      agendaUnlocked: false,
+      currentPlayerIndex: 0,
+      currentTurnStartTime: null,
+      vpHistory: [
+        ...gameState.vpHistory,
+        {
+          roundNumber: gameState.currentRound + 1,
+          playerVPs: vpSnapshot,
+        },
+      ],
+    });
+
+    toast.info(`Round ${gameState.currentRound + 1} started!`);
+  }, [gameState, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
+
+  // Start next round from Status Phase (skip Agenda)
+  const handleNextRoundFromStatus = useCallback(() => {
+    // Capture VP snapshot
+    const vpSnapshot: Record<string, number> = {};
+    gameState.players.forEach((p) => {
+      vpSnapshot[p.id] = p.victoryPoints;
+    });
+
+    // Reset phase flow state for new round
+    const resetPlayers = resetPlayerPasses(gameState.players);
+
+    saveToHistory(`Start Round ${gameState.currentRound + 1}`);
+    handlePhaseChange('Strategy');
+
+    onUpdateGameState({
+      currentRound: gameState.currentRound + 1,
+      players: resetPlayers,
+      mecaxTaken: false,
+      custodiansClaimed: false,
+      agendaUnlocked: false,
+      currentPlayerIndex: 0,
+      currentTurnStartTime: null,
+      vpHistory: [
+        ...gameState.vpHistory,
+        {
+          roundNumber: gameState.currentRound + 1,
+          playerVPs: vpSnapshot,
+        },
+      ],
+    });
+
+    toast.info(`Round ${gameState.currentRound + 1} started!`);
+  }, [gameState, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
 
   // Handle objective selection from library
   const handleObjectiveSelected = useCallback((objectiveCard: ObjectiveCard) => {
@@ -382,27 +791,24 @@ export function GameTracker({
     <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto' }}>
       {/* Header */}
       <div
+        className="ns-panel ns-fade-in"
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           marginBottom: '20px',
-          padding: '20px',
-          backgroundColor: '#0b1020',
-          border: '1px solid #374151',
-          borderRadius: '8px',
         }}
       >
         <div>
-          <h1 style={{ 
-            margin: 0, 
-            marginBottom: '10px',
-            color: '#fbbf24',
-            fontSize: '1.75rem',
-            textShadow: '0 0 15px rgba(251, 191, 36, 0.3)'
-          }}>
-            Twilight Imperium Game Tracker
-          </h1>
+          <img 
+            src="/9224dbde-3065-4484-8d40-f953c290859f.png" 
+            alt="Nightfall Sovereigns" 
+            style={{ 
+              height: '60px', 
+              marginBottom: '10px',
+              filter: 'drop-shadow(0 0 15px rgba(251, 191, 36, 0.3))'
+            }} 
+          />
           <div style={{ fontSize: '18px', marginBottom: '10px', color: '#e5e7eb' }}>
             <strong>Round:</strong> {gameState.currentRound} |{' '}
             <strong>Total Time:</strong> {formatTime(totalGameTimeMs)}
@@ -412,215 +818,91 @@ export function GameTracker({
             onPhaseChange={handlePhaseChange}
           />
         </div>
-        <div>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
+          {/* Primary Actions */}
           <button
             onClick={handleNextRound}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: 'pointer',
-              backgroundColor: '#06b6d4',
-              color: '#050814',
-              border: 'none',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#0891b2';
-              e.currentTarget.style.boxShadow = '0 0 15px rgba(6, 182, 212, 0.5)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#06b6d4';
-              e.currentTarget.style.boxShadow = 'none';
-            }}
+            className="ns-button ns-button--primary ns-glow"
+            style={{ fontSize: '0.95rem' }}
           >
-            Next Round
+            ▶ Next Round
           </button>
-          <button
-            onClick={handleUndo}
-            disabled={history.length === 0}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: history.length === 0 ? 'not-allowed' : 'pointer',
-              backgroundColor: history.length === 0 ? '#374151' : '#fbbf24',
-              color: history.length === 0 ? '#6b7280' : '#050814',
-              border: 'none',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-              opacity: history.length === 0 ? 0.5 : 1,
-            }}
-            onMouseEnter={(e) => {
-              if (history.length > 0) {
-                e.currentTarget.style.backgroundColor = '#f59e0b';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (history.length > 0) {
-                e.currentTarget.style.backgroundColor = '#fbbf24';
-              }
-            }}
-          >
-            ↶ Undo ({history.length})
-          </button>
-          <button
-            onClick={() => setShowMetrics(!showMetrics)}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: 'pointer',
-              backgroundColor: '#8b5cf6',
-              color: 'white',
-              border: 'none',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#7c3aed';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#8b5cf6';
-            }}
-          >
-            {showMetrics ? 'Hide' : 'Show'} Metrics
-          </button>
-          <button
-            onClick={() => setShowRulebook(true)}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: 'pointer',
-              backgroundColor: '#06b6d4',
-              color: 'white',
-              border: 'none',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#0891b2';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#06b6d4';
-            }}
-          >
-            📖 Rules (F2)
-          </button>
-          <button
-            onClick={() => setShowQuickRef(true)}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: 'pointer',
-              backgroundColor: '#8b5cf6',
-              color: 'white',
-              border: 'none',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#7c3aed';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#8b5cf6';
-            }}
-          >
-            📚 Quick Ref (F1)
-          </button>
-          <button
-            onClick={() => setShowEndGameModal(true)}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: 'pointer',
-              backgroundColor: '#fbbf24',
-              color: '#050814',
-              border: '2px solid #f59e0b',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-              boxShadow: '0 0 15px rgba(251, 191, 36, 0.4)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#f59e0b';
-              e.currentTarget.style.boxShadow = '0 0 20px rgba(251, 191, 36, 0.6)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#fbbf24';
-              e.currentTarget.style.boxShadow = '0 0 15px rgba(251, 191, 36, 0.4)';
-            }}
-          >
-            🏁 End Game
-          </button>
+          
+          {/* Utilities */}
           <button
             onClick={() => {
               setObjectiveLibraryContext({ playerId: null, mode: 'browse' });
               setShowObjectiveLibrary(true);
             }}
+            className="ns-button"
             style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              marginRight: '10px',
-              cursor: 'pointer',
-              backgroundColor: '#8b5cf6',
-              color: 'white',
-              border: '2px solid #7c3aed',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-              boxShadow: '0 0 15px rgba(139, 92, 246, 0.4)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#7c3aed';
-              e.currentTarget.style.boxShadow = '0 0 20px rgba(139, 92, 246, 0.6)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#8b5cf6';
-              e.currentTarget.style.boxShadow = '0 0 15px rgba(139, 92, 246, 0.4)';
+              background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.75), rgba(124, 58, 237, 0.85))',
+              borderColor: 'rgba(139, 92, 246, 0.9)',
             }}
           >
             📜 Objectives
           </button>
           <button
-            onClick={() => {
-              if (
-                window.confirm(
-                  'Are you sure you want to start a new game? Current game will be lost.'
-                )
-              ) {
-                onNewGame();
-              }
-            }}
-            style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              cursor: 'pointer',
-              backgroundColor: '#dc2626',
-              color: 'white',
-              border: 'none',
-              borderRadius: '5px',
-              fontWeight: '600',
-              transition: 'all 0.2s',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#b91c1c';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = '#dc2626';
-            }}
+            onClick={() => setShowMetrics(!showMetrics)}
+            className="ns-button"
           >
-            New Game
+            {showMetrics ? '👁️ Hide' : '📊'} Metrics
           </button>
+          <button
+            onClick={handleUndo}
+            disabled={history.length === 0}
+            className="ns-button ns-button--ghost"
+          >
+            ↶ Undo ({history.length})
+          </button>
+          
+          {/* References */}
+          <button
+            onClick={() => setShowQuickRef(true)}
+            className="ns-button ns-button--ghost"
+          >
+            📚 F1
+          </button>
+          <button
+            onClick={() => setShowRulebook(true)}
+            className="ns-button ns-button--ghost"
+          >
+            📖 F2
+          </button>
+          
+          {/* Danger Zone */}
+          <div style={{ 
+            borderLeft: '1px solid var(--ns-border-subtle)', 
+            paddingLeft: '10px', 
+            marginLeft: '5px',
+            display: 'flex',
+            gap: '10px'
+          }}>
+            <button
+              onClick={() => setShowEndGameModal(true)}
+              className="ns-button ns-button--warning"
+              style={{
+                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.85), rgba(245, 158, 11, 0.95))',
+                boxShadow: '0 0 20px rgba(251, 191, 36, 0.4)',
+              }}
+            >
+              🏁 End Game
+            </button>
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Are you sure you want to start a new game? Current game will be lost.'
+                  )
+                ) {
+                  onNewGame();
+                }
+              }}
+              className="ns-button ns-button--danger"
+            >
+              🔄 New
+            </button>
+          </div>
         </div>
       </div>
 
@@ -628,10 +910,13 @@ export function GameTracker({
       <div
         style={{
           display: 'flex',
-          gap: '10px',
+          gap: '12px',
           marginBottom: '20px',
-          borderBottom: '2px solid #374151',
-          paddingBottom: '10px',
+          padding: '0.75rem',
+          background: 'linear-gradient(to right, rgba(15, 23, 42, 0.6), rgba(17, 24, 39, 0.6))',
+          borderRadius: 'var(--ns-radius-lg)',
+          border: '1px solid var(--ns-border-subtle)',
+          backdropFilter: 'blur(10px)',
         }}
       >
         {(['tracker', 'battles', 'analytics', 'rounds', 'data'] as TabView[]).map((tab) => (
@@ -639,25 +924,31 @@ export function GameTracker({
             key={tab}
             onClick={() => setActiveTab(tab)}
             style={{
-              padding: '10px 20px',
-              fontSize: '16px',
-              fontWeight: activeTab === tab ? 'bold' : 'normal',
-              backgroundColor: activeTab === tab ? '#2563eb' : 'transparent',
-              color: activeTab === tab ? 'white' : '#9ca3af',
-              border: 'none',
-              borderRadius: '5px 5px 0 0',
+              padding: '0.5rem 1.25rem',
+              fontSize: '0.875rem',
+              fontWeight: activeTab === tab ? '600' : '500',
+              letterSpacing: '0.05em',
+              background: activeTab === tab 
+                ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.9), rgba(34, 211, 238, 0.9))'
+                : 'transparent',
+              color: activeTab === tab ? '#fdfdfd' : 'var(--ns-text-muted)',
+              border: activeTab === tab ? '1px solid rgba(248, 250, 252, 0.6)' : '1px solid transparent',
+              borderRadius: 'var(--ns-radius-pill)',
               cursor: 'pointer',
               textTransform: 'capitalize',
-              transition: 'all 0.2s',
+              transition: 'all var(--ns-transition-med)',
+              boxShadow: activeTab === tab ? 'var(--ns-shadow-glow)' : 'none',
             }}
             onMouseEnter={(e) => {
               if (activeTab !== tab) {
-                e.currentTarget.style.color = '#d1d5db';
+                e.currentTarget.style.color = 'var(--ns-text-main)';
+                e.currentTarget.style.borderColor = 'var(--ns-border-bright)';
               }
             }}
             onMouseLeave={(e) => {
               if (activeTab !== tab) {
-                e.currentTarget.style.color = '#9ca3af';
+                e.currentTarget.style.color = 'var(--ns-text-muted)';
+                e.currentTarget.style.borderColor = 'transparent';
               }
             }}
           >
@@ -669,90 +960,173 @@ export function GameTracker({
       {/* Tracker Tab */}
       {activeTab === 'tracker' && (
         <>
+          {/* Objective Notifications */}
+          {getCurrentPlayer() && (
+            <ObjectiveNotifications
+              player={getCurrentPlayer()}
+              gameState={gameState}
+              onScoreObjective={(objective) => {
+                // Add objective to current player's scored objectives
+                const currentPlayer = getCurrentPlayer();
+                if (currentPlayer) {
+                  handleAddObjective({
+                    type: objective.type,
+                    name: objective.name,
+                    vpValue: objective.vpValue,
+                    roundScored: gameState.currentRound,
+                    playerId: currentPlayer.id,
+                  } as any);
+                }
+              }}
+            />
+          )}
+
+          {/* Hardware Controller Panel */}
+          <HardwareControllerPanel
+            players={gameState.players}
+            controllerBindings={controllerBindings}
+            onBindController={handleBindController}
+            hardwareEnabled={hardwareEnabled}
+            onToggleHardware={setHardwareEnabled}
+            hardwareConnected={hardwareConnected}
+            onExportBindings={controllerBindingsHook.exportBindings}
+            onImportBindings={controllerBindingsHook.importBindings}
+            onClearBindings={controllerBindingsHook.clearBindings}
+          />
+
           {/* Quick Stats Dashboard */}
           <QuickStats gameState={gameState} />
 
-          {/* Current Turn Controls */}
-          <div
-            style={{
-              padding: '20px',
-              backgroundColor: '#0b1020',
-              borderRadius: '8px',
-              marginBottom: '20px',
-              border: `2px solid ${currentPlayer.color}`,
-              boxShadow: `0 0 20px ${currentPlayer.color}60`,
-            }}
-          >
-            <h2 style={{ 
-              marginTop: 0,
-              color: '#e5e7eb',
-              fontSize: '1.5rem'
-            }}>
-              Current Player: <span style={{ color: currentPlayer.color }}>{currentPlayer.name}</span> ({currentPlayer.faction})
-            </h2>
-            <div style={{ fontSize: '24px', marginBottom: '15px', color: '#e5e7eb' }}>
-              {gameState.currentTurnStartTime ? (
-                <>
-                  <strong style={{ color: '#fbbf24' }}>Turn Time:</strong> {formatTime(currentTurnTimeMs)}
-                </>
-              ) : (
-                <span style={{ color: '#6b7280' }}>Turn not started</span>
-              )}
-            </div>
-            <div>
-              {!gameState.currentTurnStartTime ? (
-                <button
-                  onClick={handleStartTurn}
-                  style={{
-                    padding: '15px 30px',
-                    fontSize: '18px',
-                    cursor: 'pointer',
-                    backgroundColor: '#10b981',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '5px',
-                    fontWeight: '600',
-                    transition: 'all 0.2s',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = '#059669';
-                    e.currentTarget.style.boxShadow = '0 0 20px rgba(16, 185, 129, 0.5)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = '#10b981';
-                    e.currentTarget.style.boxShadow = 'none';
-                  }}
-                >
-                  Start Turn
-                </button>
-              ) : (
-                <button
-                  onClick={handleEndTurn}
-                  style={{
-                    padding: '15px 30px',
-                    fontSize: '18px',
-                    cursor: 'pointer',
-                    backgroundColor: '#dc2626',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '5px',
-                    fontWeight: '600',
-                    transition: 'all 0.2s',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = '#b91c1c';
-                    e.currentTarget.style.boxShadow = '0 0 20px rgba(220, 38, 38, 0.5)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = '#dc2626';
-                    e.currentTarget.style.boxShadow = 'none';
-                  }}
-                >
-                  End Turn
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Phase-Specific Panels */}
+          
+          {/* STRATEGY PHASE PANEL */}
+          {gameState.currentPhase === 'Strategy' && (
+            <StrategyPhasePanel
+              players={gameState.players}
+              onUpdateStrategyCard={handleUpdateStrategyCard}
+              onBeginActionPhase={handleBeginActionPhase}
+            />
+          )}
+
+          {/* ACTION PHASE PANEL */}
+          {gameState.currentPhase === 'Action' && (
+            <>
+              {/* Turn Controls */}
+              <div
+                className="ns-panel"
+                style={{
+                  marginBottom: '20px',
+                  border: `2px solid ${currentPlayer.color}`,
+                  boxShadow: `var(--ns-shadow-panel), 0 0 25px ${currentPlayer.color}60`,
+                }}
+              >
+                <h2 style={{ 
+                  marginTop: 0,
+                  color: 'var(--ns-text-main)',
+                  fontSize: '1.4rem',
+                  fontWeight: '600',
+                  letterSpacing: '0.02em'
+                }}>
+                  Current Player: <span style={{ color: currentPlayer.color, textShadow: `0 0 12px ${currentPlayer.color}80` }}>{currentPlayer.name}</span> <span style={{ color: 'var(--ns-text-muted)', fontSize: '1rem' }}>({currentPlayer.faction})</span>
+                  {currentPlayer.hasPassed && <span style={{ color: 'var(--ns-accent-gold)', marginLeft: '10px', fontSize: '0.9rem' }}>✓ PASSED</span>}
+                </h2>
+                <div style={{ fontSize: '24px', marginBottom: '15px', color: '#e5e7eb' }}>
+                  {gameState.currentTurnStartTime ? (
+                    <>
+                      <strong style={{ color: '#fbbf24' }}>Turn Time:</strong> {formatTime(currentTurnTimeMs)}
+                    </>
+                  ) : (
+                    <span style={{ color: '#6b7280' }}>Turn not started</span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  {!gameState.currentTurnStartTime ? (
+                    <button
+                      onClick={handleStartTurn}
+                      disabled={currentPlayer.hasPassed}
+                      className="ns-button ns-button--success"
+                      style={{ padding: '15px 30px', fontSize: '18px' }}
+                    >
+                      ▶ Start Turn
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        onClick={handleEndTurn}
+                        className="ns-button ns-button--danger"
+                        style={{ padding: '15px 30px', fontSize: '18px' }}
+                      >
+                        ■ End Turn
+                      </button>
+                      <button
+                        onClick={handlePass}
+                        disabled={currentPlayer.hasPassed}
+                        className="ns-button ns-button--warning"
+                        style={{ padding: '15px 30px', fontSize: '18px' }}
+                      >
+                        ⏸ Pass
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* Show proceed button when all passed */}
+                {allPlayersPassed(gameState.players) && (
+                  <div style={{ marginTop: '20px', padding: '15px', backgroundColor: '#1e3a8a', borderRadius: '8px' }}>
+                    <p style={{ margin: '0 0 10px 0', fontSize: '16px', color: '#93c5fd' }}>
+                      All players have passed!
+                    </p>
+                    <button
+                      onClick={handleProceedToStatus}
+                      style={{
+                        padding: '12px 24px',
+                        fontSize: '16px',
+                        cursor: 'pointer',
+                        backgroundColor: '#2563eb',
+                        color: 'white',
+                        border: 'none',
+                        borderRadius: '5px',
+                        fontWeight: '600',
+                        transition: 'all 0.2s',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = '#1d4ed8';
+                        e.currentTarget.style.boxShadow = '0 0 20px rgba(37, 99, 235, 0.5)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = '#2563eb';
+                        e.currentTarget.style.boxShadow = 'none';
+                      }}
+                    >
+                      Proceed to Status Phase →
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* STATUS PHASE PANEL */}
+          {gameState.currentPhase === 'Status' && (
+            <StatusPhasePanel
+              mecaxTaken={gameState.mecaxTaken}
+              custodiansClaimed={gameState.custodiansClaimed}
+              agendaUnlocked={gameState.agendaUnlocked}
+              onToggleMecaxCustodians={handleToggleMecaxCustodians}
+              onProceedToAgenda={handleProceedToAgenda}
+              onNextRound={handleNextRoundFromStatus}
+            />
+          )}
+
+          {/* AGENDA PHASE PANEL */}
+          {gameState.currentPhase === 'Agenda' && (
+            <AgendaPhasePanel
+              currentRound={gameState.currentRound}
+              agendas={gameState.agendas}
+              onAddAgenda={handleAddAgenda}
+              onEndAgendaPhase={handleEndAgendaPhase}
+            />
+          )}
 
       {/* Metrics Section */}
       {showMetrics && (
@@ -839,40 +1213,36 @@ export function GameTracker({
       )}
 
       {/* Players Table */}
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', backgroundColor: '#0b1020' }}>
+      <div className="ns-panel" style={{ overflowX: 'auto', padding: 0, marginTop: '20px' }}>
+        <table className="ns-table">
           <thead>
-            <tr style={{ backgroundColor: '#1f2937', color: 'white' }}>
-              <th style={{ padding: '12px', textAlign: 'left', borderBottom: '2px solid #374151' }}>Player</th>
-              <th style={{ padding: '12px', textAlign: 'left', borderBottom: '2px solid #374151' }}>Faction</th>
-              <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #374151' }}>VP</th>
-              <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #374151' }}>
-                Public Obj
-              </th>
-              <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #374151' }}>
-                Secret Obj
-              </th>
-              <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #374151' }}>Turns</th>
-              <th style={{ padding: '12px', textAlign: 'center', borderBottom: '2px solid #374151' }}>
-                Total Time
-              </th>
-              <th style={{ padding: '12px', textAlign: 'center' }}>
-                Avg Turn
-              </th>
-              <th style={{ padding: '12px', textAlign: 'center' }}>Actions</th>
+            <tr>
+              <th style={{ textAlign: 'left' }}>Player</th>
+              <th style={{ textAlign: 'left' }}>Faction</th>
+              <th style={{ textAlign: 'center' }}>VP</th>
+              <th style={{ textAlign: 'center' }}>Public Obj</th>
+              <th style={{ textAlign: 'center' }}>Secret Obj</th>
+              <th style={{ textAlign: 'center' }}>Turns</th>
+              <th style={{ textAlign: 'center' }}>Total Time</th>
+              <th style={{ textAlign: 'center' }}>Avg Turn</th>
+              <th style={{ textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {gameState.players.map((player, index) => (
-              <PlayerRow
-                key={player.id}
-                player={player}
-                isCurrentPlayer={index === gameState.currentPlayerIndex}
-                onOpenObjectives={() => setSelectedPlayerId(player.id)}
-                onSetCurrentPlayer={() => handleSetCurrentPlayer(index)}
-                onAdjustVP={(amount) => handleAdjustVP(player.id, amount)}
-              />
-            ))}
+            {orderedPlayers.map((player) => {
+              const originalIndex = gameState.players.findIndex(p => p.id === player.id);
+              const isCurrentPlayer = player.id === currentPlayer.id;
+              return (
+                <PlayerRow
+                  key={player.id}
+                  player={player}
+                  isCurrentPlayer={isCurrentPlayer}
+                  onOpenObjectives={() => setSelectedPlayerId(player.id)}
+                  onSetCurrentPlayer={() => handleSetCurrentPlayer(originalIndex)}
+                  onAdjustVP={(amount) => handleAdjustVP(player.id, amount)}
+                />
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -929,6 +1299,10 @@ export function GameTracker({
           currentRound={gameState.currentRound}
           currentPhase={gameState.currentPhase}
           onAddBattle={handleAddBattle}
+          currentPlayerId={undefined}
+          isHost={true}
+          onSendAction={undefined}
+          roomId={undefined}
         />
       )}
 
@@ -982,8 +1356,8 @@ export function GameTracker({
       {/* Rulebook Viewer */}
       <RulebookViewer isOpen={showRulebook} onClose={() => setShowRulebook(false)} />
 
-      {/* End Game Modal */}
-      <EndGameModal 
+      {/* End Game Awards Modal */}
+      <EndGameAwardsModal 
         isOpen={showEndGameModal} 
         gameState={gameState}
         onClose={() => setShowEndGameModal(false)} 

@@ -20,6 +20,7 @@ import { useState, useEffect } from 'react';
 import { GameSetup } from './components/GameSetup';
 import { GameTracker } from './components/GameTracker';
 import { ToastContainer } from './components/ToastContainer';
+import { AudioControls } from './components/AudioControls';
 import { ModeSelection } from './components/ModeSelection';
 import { HostLobby } from './components/HostLobby';
 import { PlayerJoin } from './components/PlayerJoin';
@@ -41,6 +42,97 @@ function App() {
   const [playerName, setPlayerName] = useState<string>('');
   const toast = useToast();
   const multiplayer = useSupabaseMultiplayer();
+
+  // Detect /join/:roomCode URL on mount
+  useEffect(() => {
+    const path = window.location.pathname;
+    console.log('Current URL path:', path);
+    const joinMatch = path.match(/^\/join\/([A-Za-z0-9]{6})$/i);
+    
+    if (joinMatch) {
+      const codeFromUrl = joinMatch[1].toUpperCase();
+      console.log('✓ Detected join URL with code:', codeFromUrl);
+      setRoomCode(codeFromUrl);
+      setAppMode('player-join');
+      // Clean up URL without reloading
+      window.history.replaceState({}, '', '/');
+      toast.info(`Joining room ${codeFromUrl}...`);
+      return; // Skip session restoration if coming from join link
+    }
+    
+    // Load saved multiplayer session on mount (for reconnecting)
+    const savedSession = localStorage.getItem('multiplayer-session');
+    if (savedSession) {
+      try {
+        const session = JSON.parse(savedSession);
+        const now = Date.now();
+        // Session expires after 4 hours
+        if (session.timestamp && now - session.timestamp < 4 * 60 * 60 * 1000) {
+          console.log('Restoring multiplayer session:', session);
+          setRoomCode(session.roomCode);
+          setPlayerId(session.playerId);
+          setPlayerName(session.playerName);
+          
+          // Reconnect to room
+          if (session.isHost) {
+            // Host needs to reconnect to load room data and check game status
+            toast.info(`Reconnecting to room ${session.roomCode}...`);
+            
+            // Query Supabase directly to check room status
+            (async () => {
+              try {
+                const { supabase } = await import('./lib/supabase');
+                const { data: roomData } = await supabase
+                  .from('rooms')
+                  .select('status')
+                  .eq('code', session.roomCode)
+                  .single();
+
+                const isInProgress = roomData?.status === 'in-progress';
+                console.log('Room status check:', roomData?.status, 'In progress:', isInProgress);
+                
+                // Join room to start polling
+                await multiplayer.joinRoom(session.roomCode, session.playerName);
+                
+                if (isInProgress) {
+                  setAppMode('host-game');
+                  toast.success(`Reconnected to game as host`);
+                } else {
+                  setAppMode('host-lobby');
+                  toast.success(`Reconnected to lobby as host`);
+                }
+              } catch (error) {
+                console.log('Failed to reconnect:', error);
+                toast.error('Could not reconnect. Room may have ended.');
+                localStorage.removeItem('multiplayer-session');
+                setAppMode('selection');
+              }
+            })();
+          } else {
+            setAppMode('player-game');
+            toast.info(`Reconnecting to room ${session.roomCode}...`);
+            // Rejoin the room
+            multiplayer.joinRoom(session.roomCode, session.playerName)
+              .then(() => {
+                toast.success(`Reconnected as ${session.playerName}!`);
+              })
+              .catch(() => {
+                console.log('Failed to rejoin room, session may have expired');
+                toast.error('Could not reconnect. Room may have ended.');
+                localStorage.removeItem('multiplayer-session');
+                setAppMode('selection');
+              });
+          }
+        } else {
+          // Session expired
+          localStorage.removeItem('multiplayer-session');
+        }
+      } catch (error) {
+        console.error('Failed to restore session:', error);
+        localStorage.removeItem('multiplayer-session');
+      }
+    }
+  }, []);
 
   // Load saved game on mount
   useEffect(() => {
@@ -65,6 +157,26 @@ function App() {
     }
   }, [gameState]);
 
+  // Monitor room status - auto-transition players when game starts
+  useEffect(() => {
+    if (appMode === 'player-game' && multiplayer.room?.status === 'in-progress' && !gameState) {
+      // Game has started but player doesn't have game state yet
+      // Listen for initial game state from Supabase
+      console.log('Game started, waiting for game state...');
+    }
+  }, [appMode, multiplayer.room?.status, gameState]);
+
+  // Listen for game state updates (for host reconnection and player sync)
+  useEffect(() => {
+    const handleGameStateUpdate = (event: any) => {
+      console.log('Game state update received in App:', event.detail);
+      setGameState(event.detail);
+    };
+
+    window.addEventListener('gameStateUpdate', handleGameStateUpdate);
+    return () => window.removeEventListener('gameStateUpdate', handleGameStateUpdate);
+  }, []);
+
   // Initialize new game from setup form
   const handleStartGame = (setupData: GameSetupForm) => {
     const players: Player[] = setupData.players.map((p, index) => ({
@@ -83,6 +195,8 @@ function App() {
         Status: 0,
         Agenda: 0,
       },
+      hasPassed: false,
+      strategyCard: undefined,
     }));
 
     const newGameState: GameState = {
@@ -95,6 +209,7 @@ function App() {
       objectives: [],
       turns: [],
       battles: [],
+      agendas: [],
       currentTurnStartTime: null,
       isGameActive: true,
       phaseStartTime: Date.now(),
@@ -108,6 +223,10 @@ function App() {
         roundNumber: 1,
         playerVPs: players.reduce((acc, p) => ({ ...acc, [p.id]: 0 }), {}),
       }],
+      turnOrder: players.map(p => p.id),
+      mecaxTaken: false,
+      custodiansClaimed: false,
+      agendaUnlocked: false,
     };
 
     setGameState(newGameState);
@@ -158,6 +277,16 @@ function App() {
         setRoomCode(result.roomCode);
         setPlayerId(result.playerId);
         setAppMode('host-lobby');
+        
+        // Save session for reconnection
+        localStorage.setItem('multiplayer-session', JSON.stringify({
+          roomCode: result.roomCode,
+          playerId: result.playerId,
+          playerName: 'Host',
+          isHost: true,
+          timestamp: Date.now(),
+        }));
+        
         toast.success(`Room created: ${result.roomCode}`);
       } catch (error) {
         toast.error('Failed to create room. Check your Supabase configuration.');
@@ -175,6 +304,16 @@ function App() {
       setPlayerId(pid);
       setPlayerName(name);
       setAppMode('player-game');
+      
+      // Save session for reconnection
+      localStorage.setItem('multiplayer-session', JSON.stringify({
+        roomCode: code,
+        playerId: pid,
+        playerName: name,
+        isHost: false,
+        timestamp: Date.now(),
+      }));
+      
       toast.success(`Joined room ${code}!`);
     } catch (error) {
       toast.error('Failed to join room. Check the code and try again.');
@@ -182,11 +321,14 @@ function App() {
   };
 
   // Handle host starting game from lobby
-  const handleHostStartGame = () => {
+  const handleHostStartGame = async () => {
     if (!multiplayer.room) return;
     
+    // Filter out host-only player (host without faction) before starting game
+    const actualPlayers = multiplayer.room.players.filter((p: any) => !p.isHost || p.faction);
+    
     // Convert multiplayer players to game players
-    const players: Player[] = multiplayer.room.players.map((p: any) => ({
+    const players: Player[] = actualPlayers.map((p: any) => ({
       id: p.id,
       name: p.name,
       faction: p.faction || 'Unknown',
@@ -202,6 +344,8 @@ function App() {
         Status: 0,
         Agenda: 0,
       },
+      hasPassed: false,
+      strategyCard: undefined,
     }));
 
     const newGameState: GameState = {
@@ -214,6 +358,7 @@ function App() {
       objectives: [],
       turns: [],
       battles: [],
+      agendas: [],
       currentTurnStartTime: null,
       isGameActive: true,
       phaseStartTime: Date.now(),
@@ -227,11 +372,31 @@ function App() {
         roundNumber: 1,
         playerVPs: players.reduce((acc, p) => ({ ...acc, [p.id]: 0 }), {}),
       }],
+      turnOrder: players.map(p => p.id),
+      mecaxTaken: false,
+      custodiansClaimed: false,
+      agendaUnlocked: false,
     };
 
     setGameState(newGameState);
-    multiplayer.updateGameState(newGameState);
+    
+    // Update room status to 'in-progress' and save game state
+    await multiplayer.startGame();
+    console.log('Room status updated to in-progress');
+    await multiplayer.updateGameState(newGameState);
+    console.log('Game state saved to Supabase');
+    
     setAppMode('host-game');
+    
+    // Update session to reflect game in progress
+    localStorage.setItem('multiplayer-session', JSON.stringify({
+      roomCode,
+      playerId,
+      playerName: 'Host',
+      isHost: true,
+      appMode: 'host-game',
+      timestamp: Date.now(),
+    }));
     toast.success('Game started!');
   };
 
@@ -336,6 +501,7 @@ function App() {
               Start New Game
             </button>
           </div>
+          <AudioControls />
         </div>
         <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
       </>
@@ -361,6 +527,7 @@ function App() {
             onStartGame={handleHostStartGame}
             onCancel={() => {
               multiplayer.disconnect();
+              localStorage.removeItem('multiplayer-session');
               setAppMode('selection');
             }}
           />
@@ -374,6 +541,7 @@ function App() {
           <PlayerJoin
             onJoin={handlePlayerJoin}
             onBack={() => setAppMode('selection')}
+            initialRoomCode={roomCode}
           />
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
@@ -386,8 +554,14 @@ function App() {
             roomCode={roomCode}
             playerId={playerId}
             playerName={playerName}
+            room={multiplayer.room}
+            selectFaction={multiplayer.selectFaction}
+            toggleReady={multiplayer.toggleReady}
+            sendAction={multiplayer.sendAction}
+            isConnected={multiplayer.isConnected}
             onLeave={() => {
               multiplayer.disconnect();
+              localStorage.removeItem('multiplayer-session');
               setAppMode('selection');
             }}
           />
@@ -406,11 +580,51 @@ function App() {
               onNewGame={handleNewGame}
               toast={toast}
             />
+            <AudioControls />
             <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
           </>
         );
       }
-      return null;
+      // Show loading state while game state loads
+      return (
+        <>
+          <div style={{
+            minHeight: '100vh',
+            backgroundColor: '#050814',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+            <div style={{
+              backgroundColor: '#0b1020',
+              border: '2px solid #fbbf24',
+              borderRadius: '16px',
+              padding: '40px',
+              textAlign: 'center',
+            }}>
+              <div style={{
+                fontSize: '48px',
+                marginBottom: '16px',
+                animation: 'pulse 2s infinite',
+              }}>
+                🎲
+              </div>
+              <h2 style={{
+                fontSize: '24px',
+                fontWeight: 'bold',
+                color: '#fbbf24',
+                marginBottom: '8px',
+              }}>
+                Loading Game...
+              </h2>
+              <p style={{ color: '#94a3b8' }}>
+                Restoring game state
+              </p>
+            </div>
+          </div>
+          <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
+        </>
+      );
 
     case 'solo':
     default:

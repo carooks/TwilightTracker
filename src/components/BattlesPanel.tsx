@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Battle, Player } from '../types';
 import { BattleForm } from './BattleForm';
 import { BattleDetailView } from './BattleDetailView';
+import { BattleSimulator } from './BattleSimulator';
+import { MultiplayerBattleSimulator } from './MultiplayerBattleSimulator';
+import { GroundCombatSimulator } from './GroundCombatSimulator';
 
 interface BattlesPanelProps {
   battles: Battle[];
@@ -9,6 +12,10 @@ interface BattlesPanelProps {
   currentRound: number;
   currentPhase: 'Strategy' | 'Action' | 'Status' | 'Agenda';
   onAddBattle: (battle: Omit<Battle, 'id' | 'timestamp'>) => void;
+  currentPlayerId?: string;
+  isHost?: boolean;
+  onSendAction?: (action: any) => void;
+  roomId?: string;
 }
 
 export function BattlesPanel({
@@ -17,10 +24,15 @@ export function BattlesPanel({
   currentRound,
   currentPhase,
   onAddBattle,
+  currentPlayerId,
+  isHost = false,
+  onSendAction,
+  roomId,
 }: BattlesPanelProps) {
   const [showBattleForm, setShowBattleForm] = useState(false);
   const [filterPlayerId, setFilterPlayerId] = useState<string>('');
   const [selectedBattle, setSelectedBattle] = useState<Battle | null>(null);
+  const [activeView, setActiveView] = useState<'log' | 'simulator' | 'multiplayer' | 'ground'>('log');
 
   const getPlayerName = (playerId: string) => {
     const player = players.find((p) => p.id === playerId);
@@ -74,6 +86,104 @@ export function BattlesPanel({
 
   return (
     <div>
+      {/* Tab Navigation */}
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '20px', borderBottom: '2px solid rgba(251, 191, 36, 0.2)' }}>
+        <button
+          onClick={() => setActiveView('log')}
+          style={{
+            backgroundColor: activeView === 'log' ? 'rgba(251, 191, 36, 0.2)' : 'transparent',
+            color: activeView === 'log' ? '#fbbf24' : '#94a3b8',
+            border: 'none',
+            borderBottom: activeView === 'log' ? '2px solid #fbbf24' : '2px solid transparent',
+            padding: '12px 24px',
+            cursor: 'pointer',
+            fontSize: '14px',
+            fontWeight: '600',
+            transition: 'all 0.2s',
+            marginBottom: '-2px',
+          }}
+        >
+          📊 Battle Log
+        </button>
+        <button
+          onClick={() => setActiveView('simulator')}
+          style={{
+            backgroundColor: activeView === 'simulator' ? 'rgba(251, 191, 36, 0.2)' : 'transparent',
+            color: activeView === 'simulator' ? '#fbbf24' : '#94a3b8',
+            border: 'none',
+            borderBottom: activeView === 'simulator' ? '2px solid #fbbf24' : '2px solid transparent',
+            padding: '12px 24px',
+            cursor: 'pointer',
+            fontSize: '14px',
+            fontWeight: '600',
+            transition: 'all 0.2s',
+            marginBottom: '-2px',
+          }}
+        >
+          ⚔️ Solo Simulator
+        </button>
+        <button
+          onClick={() => setActiveView('multiplayer')}
+          style={{
+            backgroundColor: activeView === 'multiplayer' ? 'rgba(251, 191, 36, 0.2)' : 'transparent',
+            color: activeView === 'multiplayer' ? '#fbbf24' : '#94a3b8',
+            border: 'none',
+            borderBottom: activeView === 'multiplayer' ? '2px solid #fbbf24' : '2px solid transparent',
+            padding: '12px 24px',
+            cursor: 'pointer',
+            fontSize: '14px',
+            fontWeight: '600',
+            transition: 'all 0.2s',
+            marginBottom: '-2px',
+          }}
+        >
+          🎮 Multiplayer Battle
+        </button>
+        <button
+          onClick={() => setActiveView('ground')}
+          style={{
+            backgroundColor: activeView === 'ground' ? 'rgba(251, 191, 36, 0.2)' : 'transparent',
+            color: activeView === 'ground' ? '#fbbf24' : '#94a3b8',
+            border: 'none',
+            borderBottom: activeView === 'ground' ? '2px solid #fbbf24' : '2px solid transparent',
+            padding: '12px 24px',
+            cursor: 'pointer',
+            fontSize: '14px',
+            fontWeight: '600',
+            transition: 'all 0.2s',
+            marginBottom: '-2px',
+          }}
+        >
+          🪖 Ground Combat
+        </button>
+      </div>
+
+      {/* Show Battle Simulator */}
+      {activeView === 'simulator' && <BattleSimulator />}
+
+      {/* Show Multiplayer Battle */}
+      {activeView === 'multiplayer' && (
+        <MultiplayerBattleSimulator
+          players={players}
+          currentPlayerId={currentPlayerId}
+          isHost={isHost}
+          roomId={roomId}
+        />
+      )}
+
+      {/* Show Ground Combat */}
+      {activeView === 'ground' && (
+        <GroundCombatSimulator
+          players={players}
+          currentPlayerId={currentPlayerId}
+          isHost={isHost}
+          onSendAction={onSendAction}
+        />
+      )}
+
+      {/* Show Battle Log */}
+      {activeView === 'log' && (
+        <>
       <div
         style={{
           display: 'flex',
@@ -349,6 +459,8 @@ export function BattlesPanel({
           onClose={() => setShowBattleForm(false)}
           onAddBattle={onAddBattle}
         />
+      )}
+        </>
       )}
     </div>
   );

@@ -1,0 +1,21 @@
+{
+  "name": "twilight-battle-sim",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "parse-data": "node scripts/parse_excel.js"
+  },
+  "dependencies": {
+    "image-size": "^2.0.2",
+    "jimp": "^1.6.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0",
+    "xlsx": "^0.18.5"
+  }
+}

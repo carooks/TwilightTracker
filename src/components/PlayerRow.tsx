@@ -22,12 +22,9 @@ export function PlayerRow({
 
   return (
     <tr
+      className={isCurrentPlayer ? 'ns-table-row--current' : ''}
       style={{
-        backgroundColor: isCurrentPlayer ? player.color + '25' : '#0b1020',
-        borderLeft: isCurrentPlayer ? `4px solid ${player.color}` : '1px solid #374151',
-        fontWeight: isCurrentPlayer ? 'bold' : 'normal',
-        boxShadow: isCurrentPlayer ? `0 0 15px ${player.color}80, inset 0 0 15px ${player.color}20` : 'none',
-        transition: 'all 0.3s ease',
+        fontWeight: isCurrentPlayer ? '600' : 'normal',
       }}
     >
       <td style={{ padding: '12px', borderBottom: '1px solid #374151', color: '#e5e7eb' }}>
@@ -37,6 +34,19 @@ export function PlayerRow({
             {/* TODO: Replace with active player icon */}
             {/* <img src="/assets/icon-player-active.svg" style={{width: '16px', verticalAlign: 'middle'}} /> */}
             👉
+          </span>
+        )}
+        {player.hasPassed && (
+          <span style={{
+            marginLeft: '8px',
+            padding: '2px 8px',
+            backgroundColor: '#f59e0b',
+            color: '#1f2937',
+            borderRadius: '4px',
+            fontSize: '12px',
+            fontWeight: 'bold',
+          }}>
+            PASSED
           </span>
         )}
       </td>

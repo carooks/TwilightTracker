@@ -2,6 +2,61 @@
 
 export type Phase = 'Strategy' | 'Action' | 'Status' | 'Agenda';
 
+export type AwardType = 'auto' | 'subjective';
+
+export type CombatStep = 
+  | 'setup'           // Choose players and fleets
+  | 'anti-fighter'    // Anti-Fighter Barrage
+  | 'space-cannon'    // Space Cannon Offense
+  | 'announce-retreat'// Announce retreats
+  | 'roll-dice'       // Roll combat dice
+  | 'assign-hits'     // Assign hits
+  | 'retreat'         // Execute retreat
+  | 'complete';       // Battle complete
+
+export interface CombatUnit {
+  type: string;
+  attack: number;
+  combat: number;
+  sustainDamage: boolean;
+  damaged: boolean;
+  afb?: { dice: number; hit: number };
+  spaceCannon?: { dice: number; hit: number };
+}
+
+export interface ActiveCombat {
+  id: string;
+  attackerPlayerId: string;
+  defenderPlayerId: string;
+  attackerFleet: CombatUnit[];
+  defenderFleet: CombatUnit[];
+  currentStep: CombatStep;
+  currentRound: number;
+  attackerRolls: number[];
+  defenderRolls: number[];
+  attackerRetreat: boolean;
+  defenderRetreat: boolean;
+  history: {
+    round: number;
+    step: CombatStep;
+    description: string;
+    timestamp: number;
+  }[];
+}
+
+export interface AwardDefinition {
+  id: string;
+  title: string;
+  description: string;
+  type: AwardType;
+}
+
+export interface AwardAssignment {
+  awardId: string;
+  playerId: string;
+  reason?: string;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -14,6 +69,9 @@ export interface Player {
   totalTimeMs: number; // Total time spent in milliseconds
   // Per-phase time tracking
   timeByPhase: Record<Phase, number>; // Time in ms per phase
+  // NEW: Phase flow fields
+  hasPassed: boolean;
+  strategyCard?: string; // Strategy card assigned in Strategy Phase
 }
 
 export interface Objective {
@@ -21,9 +79,11 @@ export interface Objective {
   playerId: string;
   type: 'public' | 'secret';
   name: string;
+  description?: string;
   vpValue: number;
   roundScored: number;
   timestamp: number;
+  scoredBy?: string[];
 }
 
 export interface Turn {
@@ -60,6 +120,15 @@ export interface Battle {
   keyEvents?: string[];
 }
 
+export interface Agenda {
+  id: string;
+  roundNumber: number;
+  title: string;
+  type: 'Law' | 'Directive' | 'Other';
+  result: string;
+  timestamp: number;
+}
+
 export interface GameState {
   players: Player[];
   currentPlayerIndex: number;
@@ -70,6 +139,7 @@ export interface GameState {
   objectives: Objective[];
   turns: Turn[]; // History of all turns
   battles: Battle[]; // History of all battles
+  agendas: Agenda[]; // History of all agendas resolved
   currentTurnStartTime: number | null; // When current player's turn started
   isGameActive: boolean; // Is a game currently running
   phaseStartTime: number; // When current phase started
@@ -79,6 +149,11 @@ export interface GameState {
     roundNumber: number;
     playerVPs: Record<string, number>; // playerId -> VP at that round
   }>;
+  // NEW: Phase flow fields
+  turnOrder: string[]; // Array of player IDs, set each Strategy Phase
+  mecaxTaken: boolean; // Mecatol Rex controlled
+  custodiansClaimed: boolean; // Custodians token claimed
+  agendaUnlocked: boolean; // Whether Agenda Phase is available
 }
 
 export interface RoundSummary {
