@@ -1,9 +1,11 @@
 import express from 'express';
+import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import cors from 'cors';
 
 const app = express();
+const httpServer = createServer(app);
 
 // CORS configuration for production
 const corsOptions = {
@@ -21,9 +23,6 @@ app.use(cors(corsOptions));
 app.use(express.json());
 
 const PORT = process.env.PORT || 3001;
-// Use same port for WebSocket in production (Railway requirement)
-const WS_PORT = process.env.PORT || 3002;
-const HARDWARE_PORT = process.env.HARDWARE_PORT || 4000; // Port for hardware bridge
 
 // Store active game rooms
 const rooms = new Map();
@@ -121,8 +120,11 @@ app.get('/api/rooms/:roomCode', (req, res) => {
   });
 });
 
-// WebSocket server
-const wss = new WebSocketServer({ port: WS_PORT });
+// WebSocket server (multiplayer) - mounted on /ws path
+const wss = new WebSocketServer({ 
+  server: httpServer,
+  path: '/ws'
+});
 
 wss.on('connection', (ws) => {
   console.log('[WS] Client connected');
@@ -313,10 +315,13 @@ function broadcastToHardwareClients(message) {
 }
 
 // ============================================================================
-// HARDWARE BRIDGE WEBSOCKET SERVER (on port 4000)
+// HARDWARE BRIDGE WEBSOCKET SERVER (on /hardware-ws path)
 // ============================================================================
 
-const hardwareWss = new WebSocketServer({ port: HARDWARE_PORT });
+const hardwareWss = new WebSocketServer({ 
+  server: httpServer,
+  path: '/hardware-ws'
+});
 
 hardwareWss.on('connection', (ws) => {
   console.log('[HARDWARE WS] Client connected');
@@ -355,14 +360,15 @@ hardwareWss.on('connection', (ws) => {
 // ============================================================================
 
 // Start HTTP server
-app.listen(PORT, '0.0.0.0', () => {
+httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`[HTTP] Server running on http://localhost:${PORT}`);
-  console.log(`[WS] WebSocket server running on ws://localhost:${WS_PORT}`);
-  console.log(`[HARDWARE WS] Hardware bridge WebSocket running on ws://localhost:${HARDWARE_PORT}`);
+  console.log(`[WS] WebSocket server running on ws://localhost:${PORT}/ws`);
+  console.log(`[HARDWARE WS] Hardware bridge WebSocket running on ws://localhost:${PORT}/hardware-ws`);
   console.log(`[HARDWARE API] Hardware REST endpoints available on http://localhost:${PORT}`);
   console.log('');
   console.log('💡 For networked access, players can connect to:');
-  console.log(`   Hardware WS: ws://<YOUR-IP>:${HARDWARE_PORT}/ws`);
+  console.log(`   Multiplayer WS: ws://<YOUR-IP>:${PORT}/ws`);
+  console.log(`   Hardware WS: ws://<YOUR-IP>:${PORT}/hardware-ws`);
   console.log(`   Hardware API: http://<YOUR-IP>:${PORT}`);
   console.log('');
   console.log('Ready for multiplayer connections! 🎮');
