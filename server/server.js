@@ -9,8 +9,9 @@ const app = express();
 const corsOptions = {
   origin: process.env.NODE_ENV === 'production' 
     ? [
-        'https://your-netlify-site.netlify.app', // Replace with your Netlify URL
-        /\.netlify\.app$/, // Allow all Netlify preview deploys
+        /\.netlify\.app$/, // Allow all Netlify deploy URLs
+        'https://twilighttracker.netlify.app', // Your main Netlify URL (update this after deployment)
+        'http://localhost:5173', // Local development
       ]
     : '*', // Allow all origins in development
   credentials: true,
