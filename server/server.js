@@ -3,6 +3,7 @@ import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import cors from 'cors';
+import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -61,6 +62,24 @@ const controllerBindings = new Map();
 // Registered multiplayer room codes (used to bridge Supabase-created rooms into this API)
 // roomCode -> { code, source, roomId, registeredAt, lastSeenAt }
 const registeredRooms = new Map();
+
+// Supabase admin client (server-side only). Requires a SERVICE ROLE key.
+// Configure via Railway env vars:
+// - SUPABASE_URL=https://<project>.supabase.co
+// - SUPABASE_SERVICE_ROLE_KEY=<service_role_jwt>
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+const SUPABASE_SERVICE_ROLE_KEY =
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE ||
+  process.env.SUPABASE_SECRET_KEY ||
+  process.env.SUPABASE_KEY ||
+  '';
+
+const supabaseAdmin = (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY)
+  ? createSupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+  : null;
 
 // Generate a simple 6-character room code
 function generateRoomCode() {
@@ -264,6 +283,109 @@ app.post('/api/rooms/register', (req, res) => {
 // ROOM ACTION REST ENDPOINTS
 // ============================================================================
 
+function ensureSupabaseAdmin(res) {
+  if (!supabaseAdmin) {
+    res.status(501).json({
+      success: false,
+      error: 'Supabase admin not configured on server',
+      hint: 'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Railway to allow room action endpoints to modify Supabase rooms.'
+    });
+    return null;
+  }
+  return supabaseAdmin;
+}
+
+async function resolveSupabaseRoomIdByCode(roomCode) {
+  const existing = registeredRooms.get(roomCode);
+  if (existing?.roomId) return existing.roomId;
+  if (!supabaseAdmin) return null;
+
+  const { data, error } = await supabaseAdmin
+    .from('rooms')
+    .select('id')
+    .eq('code', roomCode)
+    .single();
+
+  if (error || !data?.id) return null;
+
+  // Update registry so future calls are cheaper.
+  if (existing) {
+    registeredRooms.set(roomCode, { ...existing, roomId: data.id, lastSeenAt: Date.now() });
+  } else {
+    const now = Date.now();
+    registeredRooms.set(roomCode, {
+      code: roomCode,
+      source: 'supabase',
+      roomId: data.id,
+      registeredAt: now,
+      lastSeenAt: now,
+    });
+  }
+
+  return data.id;
+}
+
+async function loadSupabaseGameState(roomId) {
+  if (!supabaseAdmin) return { state: null, error: 'Supabase admin not configured' };
+  const { data, error } = await supabaseAdmin
+    .from('game_states')
+    .select('state_json')
+    .eq('room_id', roomId)
+    .single();
+
+  if (error) {
+    // Most common case: no row yet.
+    return { state: null, error: 'Game state not initialized for this room' };
+  }
+
+  return { state: data?.state_json ?? null, error: null };
+}
+
+async function saveSupabaseGameState(roomId, state) {
+  if (!supabaseAdmin) return { ok: false, error: 'Supabase admin not configured' };
+  const { error } = await supabaseAdmin
+    .from('game_states')
+    .upsert(
+      {
+        room_id: roomId,
+        state_json: state,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'room_id' }
+    );
+  if (error) return { ok: false, error: error.message || 'Failed to update game state' };
+  return { ok: true, error: null };
+}
+
+async function getRoomActionContext(req, res) {
+  const roomCode = req.params.roomCode.toUpperCase();
+  const legacyRoom = rooms.get(roomCode);
+  if (legacyRoom) {
+    return { kind: 'legacy', roomCode, room: legacyRoom };
+  }
+
+  const sb = ensureSupabaseAdmin(res);
+  if (!sb) return null;
+
+  const roomId = await resolveSupabaseRoomIdByCode(roomCode);
+  if (!roomId) {
+    res.status(404).json({ success: false, error: 'Room not found' });
+    return null;
+  }
+
+  const { state, error } = await loadSupabaseGameState(roomId);
+  if (!state || typeof state !== 'object') {
+    res.status(400).json({ success: false, error: error || 'Game state not initialized for this room' });
+    return null;
+  }
+  if (!Array.isArray(state.players)) {
+    res.status(400).json({ success: false, error: 'Game state players not initialized for this room' });
+    return null;
+  }
+
+  return { kind: 'supabase', roomCode, roomId, state };
+}
+
 function getRoomFromRequest(req, res) {
   const roomCode = req.params.roomCode.toUpperCase();
   const room = rooms.get(roomCode);
@@ -327,11 +449,11 @@ function broadcastGameState(roomCode, gameState) {
 }
 
 // Set speaker (playerId)
-app.post('/api/rooms/:roomCode/speaker/set', (req, res) => {
-  const room = getRoomFromRequest(req, res);
-  if (!room) return;
+app.post('/api/rooms/:roomCode/speaker/set', async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
 
-  const state = requireGameState(room, res);
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
   const { playerId } = req.body || {};
@@ -345,29 +467,43 @@ app.post('/api/rooms/:roomCode/speaker/set', (req, res) => {
   }
 
   state.speakerPlayerId = playerId;
-  broadcastGameState(room.code, state);
-  res.json({ success: true });
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({ success: true });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({ success: true });
 });
 
 // Unset speaker
-app.post('/api/rooms/:roomCode/speaker/unset', (req, res) => {
-  const room = getRoomFromRequest(req, res);
-  if (!room) return;
+app.post('/api/rooms/:roomCode/speaker/unset', async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
 
-  const state = requireGameState(room, res);
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
   state.speakerPlayerId = null;
-  broadcastGameState(room.code, state);
-  res.json({ success: true });
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({ success: true });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({ success: true });
 });
 
 // Set strategy (playerId + strategyId)
-app.post('/api/rooms/:roomCode/strategy/set', (req, res) => {
-  const room = getRoomFromRequest(req, res);
-  if (!room) return;
+app.post('/api/rooms/:roomCode/strategy/set', async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
 
-  const state = requireGameState(room, res);
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
   const { playerId, strategyId, strategyCard } = req.body || {};
@@ -389,16 +525,23 @@ app.post('/api/rooms/:roomCode/strategy/set', (req, res) => {
   }
 
   player.strategyCard = cardValue;
-  broadcastGameState(room.code, state);
-  res.json({ success: true });
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({ success: true });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({ success: true });
 });
 
 // Unset strategy (playerId)
-app.post('/api/rooms/:roomCode/strategy/unset', (req, res) => {
-  const room = getRoomFromRequest(req, res);
-  if (!room) return;
+app.post('/api/rooms/:roomCode/strategy/unset', async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
 
-  const state = requireGameState(room, res);
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
   const { playerId } = req.body || {};
@@ -412,16 +555,23 @@ app.post('/api/rooms/:roomCode/strategy/unset', (req, res) => {
   }
 
   delete player.strategyCard;
-  broadcastGameState(room.code, state);
-  res.json({ success: true });
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({ success: true });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({ success: true });
 });
 
 // End turn (playerId must be active player)
-app.post('/api/rooms/:roomCode/turn/end', (req, res) => {
-  const room = getRoomFromRequest(req, res);
-  if (!room) return;
+app.post('/api/rooms/:roomCode/turn/end', async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
 
-  const state = requireGameState(room, res);
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
   const { playerId } = req.body || {};
@@ -441,16 +591,22 @@ app.post('/api/rooms/:roomCode/turn/end', (req, res) => {
   state.currentPlayerIndex = advanceToNextPlayerIndex(state);
   state.activePlayerId = resolveActivePlayerId(state);
 
-  broadcastGameState(room.code, state);
-  res.json({ success: true });
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({ success: true });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({ success: true });
 });
 
 // Pass (playerId must be active player)
-app.post('/api/rooms/:roomCode/pass', (req, res) => {
-  const room = getRoomFromRequest(req, res);
-  if (!room) return;
+app.post('/api/rooms/:roomCode/pass', async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
 
-  const state = requireGameState(room, res);
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
   const { playerId } = req.body || {};
@@ -476,8 +632,14 @@ app.post('/api/rooms/:roomCode/pass', (req, res) => {
   state.currentPlayerIndex = advanceToNextPlayerIndex(state);
   state.activePlayerId = resolveActivePlayerId(state);
 
-  broadcastGameState(room.code, state);
-  res.json({ success: true });
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({ success: true });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({ success: true });
 });
 
 // WebSocket server (multiplayer) - mounted on /ws path
