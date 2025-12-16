@@ -33,20 +33,25 @@ export function PlayerJoin({ onJoin, onBack, initialRoomCode }: PlayerJoinProps)
       alignItems: 'center',
       justifyContent: 'center',
       zIndex: 10000,
+      padding: '16px',
+      paddingTop: 'calc(16px + env(safe-area-inset-top))',
+      paddingBottom: 'calc(16px + env(safe-area-inset-bottom))',
     }}>
       <div style={{
         backgroundColor: '#0b1020',
         border: '2px solid #14b8a6',
         borderRadius: '16px',
-        padding: '40px',
+        padding: 'clamp(18px, 4.5vw, 40px)',
         maxWidth: '500px',
         width: '90%',
+        maxHeight: 'calc(100vh - 32px)',
+        overflowY: 'auto',
         boxShadow: '0 0 40px rgba(20, 184, 166, 0.3)',
       }}>
         {/* Header */}
         <div style={{ textAlign: 'center', marginBottom: '32px' }}>
           <h1 style={{
-            fontSize: '32px',
+            fontSize: 'clamp(22px, 6vw, 32px)',
             fontWeight: 'bold',
             color: '#14b8a6',
             marginBottom: '8px',
@@ -97,13 +102,14 @@ export function PlayerJoin({ onJoin, onBack, initialRoomCode }: PlayerJoinProps)
                 backgroundColor: '#111827',
                 border: '2px solid #14b8a6',
                 borderRadius: '8px',
-                padding: '16px',
-                fontSize: '24px',
+                padding: '14px 12px',
+                fontSize: 'clamp(18px, 6vw, 24px)',
                 fontFamily: 'monospace',
-                letterSpacing: '4px',
+                letterSpacing: '0.18em',
                 textAlign: 'center',
                 color: '#14b8a6',
                 textTransform: 'uppercase',
+                boxSizing: 'border-box',
               }}
               autoFocus={!initialRoomCode}
             />
@@ -133,6 +139,7 @@ export function PlayerJoin({ onJoin, onBack, initialRoomCode }: PlayerJoinProps)
                 padding: '12px 16px',
                 fontSize: '16px',
                 color: '#f1f5f9',
+                boxSizing: 'border-box',
               }}
             />
           </div>

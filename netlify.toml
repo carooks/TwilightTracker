@@ -4,6 +4,14 @@
   command = "npm run build"
   publish = "dist"
 
+# Production-only environment variables
+[context.production.environment]
+  # Non-secret runtime config for the frontend build.
+  # You can still override these in the Netlify UI if needed.
+  # Hardware bridge runs on Railway and uses WebSocket on /hardware-ws
+  VITE_HARDWARE_BRIDGE_API = "https://twilighttracker-production.up.railway.app"
+  VITE_HARDWARE_BRIDGE_URL = "wss://twilighttracker-production.up.railway.app/hardware-ws"
+
 # Redirect all routes to index.html for client-side routing
 [[redirects]]
   from = "/*"
@@ -29,3 +37,7 @@
 # VITE_API_URL = "https://your-railway-url.up.railway.app"
 # VITE_SUPABASE_URL = "your-supabase-url"
 # VITE_SUPABASE_ANON_KEY = "your-supabase-anon-key"
+#+#+#+#+
+# Hardware bridge (optional):
+# VITE_HARDWARE_BRIDGE_API = "https://twilighttracker-production.up.railway.app"
+# VITE_HARDWARE_BRIDGE_URL = "wss://twilighttracker-production.up.railway.app/hardware-ws"

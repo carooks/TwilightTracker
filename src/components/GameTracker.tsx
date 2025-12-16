@@ -787,6 +787,10 @@ export function GameTracker({
     0
   );
 
+  const speakerPlayer = gameState.speakerPlayerId
+    ? gameState.players.find((p) => p.id === gameState.speakerPlayerId)
+    : undefined;
+
   return (
     <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto' }}>
       {/* Header */}
@@ -813,6 +817,56 @@ export function GameTracker({
             <strong>Round:</strong> {gameState.currentRound} |{' '}
             <strong>Total Time:</strong> {formatTime(totalGameTimeMs)}
           </div>
+
+          <div style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '10px',
+            alignItems: 'center',
+            marginBottom: '10px',
+            color: '#e5e7eb',
+          }}>
+            <div style={{ fontSize: '14px' }}>
+              <strong>Speaker:</strong>{' '}
+              <span style={{ color: speakerPlayer?.color || '#9ca3af' }}>
+                {speakerPlayer ? speakerPlayer.name : '—'}
+              </span>
+            </div>
+            <select
+              value={gameState.speakerPlayerId ?? ''}
+              onChange={(e) => {
+                const next = e.target.value;
+                onUpdateGameState({ speakerPlayerId: next ? next : null });
+              }}
+              style={{
+                backgroundColor: '#0b1020',
+                color: '#e5e7eb',
+                border: '1px solid var(--ns-border-subtle)',
+                borderRadius: '8px',
+                padding: '8px 10px',
+                fontSize: '14px',
+                cursor: 'pointer',
+              }}
+              aria-label="Set speaker"
+            >
+              <option value="">— No speaker —</option>
+              {gameState.players.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => onUpdateGameState({ speakerPlayerId: null })}
+              className="ns-button ns-button--ghost"
+              style={{ padding: '8px 10px', fontSize: '0.875rem' }}
+              disabled={!gameState.speakerPlayerId}
+              title="Clear speaker"
+            >
+              Clear
+            </button>
+          </div>
+
           <PhaseSelector
             currentPhase={gameState.currentPhase}
             onPhaseChange={handlePhaseChange}

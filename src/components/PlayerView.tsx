@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { BattleCanvas } from './BattleCanvasPixi';
+import { useBattleSync } from '../hooks/useBattleSync';
 
 const COLOR_PALETTE = [
   '#dc2626', '#ef4444', '#f97316', '#f59e0b', '#fbbf24', '#eab308',
@@ -69,6 +71,7 @@ const FACTIONS = [
 
 interface PlayerViewProps {
   roomCode: string;
+  roomId: string | null;
   playerId: string;
   playerName: string;
   room: any;
@@ -79,7 +82,7 @@ interface PlayerViewProps {
   onLeave: () => void;
 }
 
-export function PlayerView({ roomCode, playerId, playerName, room, selectFaction, toggleReady, sendAction, isConnected, onLeave }: PlayerViewProps) {
+export function PlayerView({ roomCode, roomId, playerId, playerName, room, selectFaction, toggleReady, sendAction, isConnected, onLeave }: PlayerViewProps) {
   const [selectedFaction, setSelectedFaction] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [showNotification, setShowNotification] = useState(false);
@@ -93,8 +96,37 @@ export function PlayerView({ roomCode, playerId, playerName, room, selectFaction
   const [planets, setPlanets] = useState<{name: string, resources: number, influence: number}[]>([]);
   const [newPlanet, setNewPlanet] = useState({ name: '', resources: 0, influence: 0 });
 
+  const [battleState, setBattleState] = useState<any>(null);
+  const handleBattleUpdate = useCallback((state: any) => {
+    setBattleState(state);
+  }, []);
+
+  const battleSync = useBattleSync({
+    roomId,
+    onBattleUpdate: handleBattleUpdate,
+    enabled: Boolean(roomId),
+  });
+
+  useEffect(() => {
+    if (!roomId) return;
+    let cancelled = false;
+    (async () => {
+      const existing = await battleSync.loadBattle();
+      if (!cancelled && existing) setBattleState(existing);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, battleSync]);
+
   const currentPlayer = room?.players.find((p: any) => p.id === playerId);
   const isMyTurn = gameState?.activePlayerId === playerId;
+  const speakerName = (() => {
+    const sid = gameState?.speakerPlayerId;
+    if (!sid) return null;
+    const sp = gameState?.players?.find((p: any) => p.id === sid);
+    return sp?.name || null;
+  })();
 
   // Debug logging
   useEffect(() => {
@@ -194,6 +226,8 @@ export function PlayerView({ roomCode, playerId, playerName, room, selectFaction
         minHeight: '100vh',
         backgroundColor: '#050814',
         padding: '16px',
+        paddingTop: 'calc(16px + env(safe-area-inset-top))',
+        paddingBottom: 'calc(16px + env(safe-area-inset-bottom))',
       }}>
         {/* Header */}
         <div style={{
@@ -303,7 +337,7 @@ export function PlayerView({ roomCode, playerId, playerName, room, selectFaction
         {selectedFaction && (
           <div style={{
             position: 'fixed',
-            bottom: '16px',
+            bottom: 'calc(16px + env(safe-area-inset-bottom))',
             left: '16px',
             right: '16px',
             backgroundColor: '#0b1020',
@@ -626,13 +660,14 @@ export function PlayerView({ roomCode, playerId, playerName, room, selectFaction
       minHeight: '100vh',
       backgroundColor: '#050814',
       padding: '16px',
-      paddingBottom: '80px', // Space for bottom nav
+      paddingTop: 'calc(16px + env(safe-area-inset-top))',
+      paddingBottom: 'calc(80px + env(safe-area-inset-bottom))', // Space for bottom nav
     }}>
       {/* Turn Notification */}
       {showNotification && isMyTurn && (
         <div style={{
           position: 'fixed',
-          top: '16px',
+          top: 'calc(16px + env(safe-area-inset-top))',
           left: '50%',
           transform: 'translateX(-50%)',
           backgroundColor: '#fbbf24',
@@ -670,7 +705,7 @@ export function PlayerView({ roomCode, playerId, playerName, room, selectFaction
             {currentPlayer?.faction}
           </h1>
           <p style={{ color: '#64748b', fontSize: '11px' }}>
-            {playerName} • Round {gameState?.currentRound || 1} • {gameState?.currentPhase || 'Strategy'}
+            {playerName} • Round {gameState?.currentRound || 1} • {gameState?.currentPhase || 'Strategy'}{speakerName ? ` • Speaker: ${speakerName}` : ''}
           </p>
         </div>
         <button
@@ -748,6 +783,34 @@ export function PlayerView({ roomCode, playerId, playerName, room, selectFaction
           <div style={{ color: '#94a3b8', fontSize: '10px' }}>Turns</div>
         </div>
       </div>
+
+      {/* Battle Visuals (read-only) */}
+      {battleState && battleState.attackerFleet && battleState.defenderFleet && (
+        <div style={{
+          backgroundColor: '#0b1020',
+          borderRadius: '12px',
+          border: '2px solid rgba(251, 191, 36, 0.35)',
+          padding: '12px',
+          marginBottom: '16px',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '10px' }}>
+            <div style={{ color: '#fbbf24', fontWeight: 700, fontSize: '14px' }}>Combat Visuals</div>
+            <div style={{ color: '#94a3b8', fontSize: '11px' }}>{battleState.currentStep || 'combat'} • Round {battleState.currentRound ?? 1}</div>
+          </div>
+
+          <BattleCanvas
+            attackerFleet={battleState.attackerFleet}
+            defenderFleet={battleState.defenderFleet}
+            attackerColor={room?.players?.find((p: any) => p.id === battleState.attackerId)?.color || '#ff6ec7'}
+            defenderColor={room?.players?.find((p: any) => p.id === battleState.defenderId)?.color || '#b8b8ff'}
+            attackerRolls={battleState.attackerRolls || []}
+            defenderRolls={battleState.defenderRolls || []}
+            currentStep={battleState.currentStep || 'combat'}
+            attackerRetreating={Boolean(battleState.attackerRetreating)}
+            defenderRetreating={Boolean(battleState.defenderRetreating)}
+          />
+        </div>
+      )}
 
       {/* Turn Status */}
       <div style={{

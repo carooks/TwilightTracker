@@ -56,7 +56,18 @@ export function useAudio() {
     }
 
     return () => {
-      audioContextRef.current?.close();
+      const ctx = audioContextRef.current;
+      if (!ctx) return;
+      // React StrictMode can mount/unmount twice in dev.
+      // Closing an already closed AudioContext throws in some browsers.
+      if (ctx.state === 'closed') {
+        audioContextRef.current = null;
+        return;
+      }
+      ctx.close().catch(() => {
+        // ignore
+      });
+      audioContextRef.current = null;
     };
   }, []);
 

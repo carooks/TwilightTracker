@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CombatUnit } from '../types';
 import { useAudio } from '../hooks/useAudio';
 
@@ -9,6 +9,7 @@ interface CasualtyAssignmentProps {
   hitsToAssign: number;
   onAssignCasualties: (updatedFleet: CombatUnit[]) => void;
   disabled?: boolean;
+  isUnitEligible?: (unit: CombatUnit) => boolean;
 }
 
 export function CasualtyAssignment({
@@ -18,72 +19,120 @@ export function CasualtyAssignment({
   hitsToAssign,
   onAssignCasualties,
   disabled = false,
+  isUnitEligible,
 }: CasualtyAssignmentProps) {
-  const [selectedUnits, setSelectedUnits] = useState<number[]>([]);
+  const [assignedHits, setAssignedHits] = useState<number[]>([]);
   const [localFleet, setLocalFleet] = useState<CombatUnit[]>(fleet);
+  const [baselineDamaged, setBaselineDamaged] = useState<boolean[]>([]);
   const audio = useAudio();
 
+  const eligibleByIndex = useMemo(() => {
+    const predicate = isUnitEligible ?? (() => true);
+    return localFleet.map((u) => predicate(u));
+  }, [isUnitEligible, localFleet]);
+
+  useEffect(() => {
+    setLocalFleet(fleet);
+    setAssignedHits(new Array(fleet.length).fill(0));
+    setBaselineDamaged(fleet.map((u) => Boolean(u.damaged)));
+  }, [fleet, hitsToAssign]);
+
   // Calculate how many hits can still be assigned
-  const assignedHits = selectedUnits.length;
-  const remainingHits = hitsToAssign - assignedHits;
+  const totalAssigned = assignedHits.reduce((sum, v) => sum + v, 0);
+  const remainingHits = hitsToAssign - totalAssigned;
+
+  const getMaxAssignableToUnit = (unit: CombatUnit, index: number) => {
+    if (!eligibleByIndex[index]) return 0;
+    if (!unit.sustainDamage) return 1;
+    return baselineDamaged[index] ? 1 : 2;
+  };
+
+  const applyVisualDamageState = (fleetToUpdate: CombatUnit[], hitsByIndex: number[]) => {
+    return fleetToUpdate.map((unit, index) => {
+      if (!unit.sustainDamage) return unit;
+      if (baselineDamaged[index]) return { ...unit, damaged: true };
+      const shouldBeDamaged = hitsByIndex[index] >= 1;
+      return { ...unit, damaged: shouldBeDamaged };
+    });
+  };
 
   const handleUnitClick = (index: number) => {
     if (disabled) return;
 
     const unit = localFleet[index];
-    const isSelected = selectedUnits.includes(index);
+    if (!unit) return;
+    if (!eligibleByIndex[index]) return;
 
-    if (isSelected) {
-      // Deselect unit
-      setSelectedUnits(selectedUnits.filter(i => i !== index));
-      // If it was damaged, restore to undamaged
-      if (unit.damaged) {
-        const updated = [...localFleet];
-        updated[index] = { ...unit, damaged: false };
-        setLocalFleet(updated);
-      }
+    const maxAssignable = getMaxAssignableToUnit(unit, index);
+    if (maxAssignable <= 0) return;
+
+    const current = assignedHits[index] ?? 0;
+    let next = current;
+
+    // Cycle assignment: 0 -> 1 -> 2 -> 0 (sustain), 0 -> 1 -> 0 (non-sustain)
+    if (current < maxAssignable) {
+      if (remainingHits <= 0) return;
+      next = current + 1;
     } else {
-      // Select unit for casualty
-      if (remainingHits <= 0) return; // No more hits to assign
+      next = 0;
+    }
 
-      if (unit.sustainDamage && !unit.damaged) {
-        // First hit on sustain damage unit - mark as damaged
-        const updated = [...localFleet];
-        updated[index] = { ...unit, damaged: true };
-        setLocalFleet(updated);
-        setSelectedUnits([...selectedUnits, index]);
-        audio.play('damage', { volume: 0.4 });
-      } else {
-        // Destroy unit (either no sustain, or already damaged)
-        setSelectedUnits([...selectedUnits, index]);
-        audio.play('hit', { volume: 0.5 });
-      }
+    const updatedHits = [...assignedHits];
+    updatedHits[index] = next;
+    setAssignedHits(updatedHits);
+    setLocalFleet(applyVisualDamageState([...localFleet], updatedHits));
+
+    if (next === 0) {
+      audio.play('button-click', { volume: 0.25 });
+    } else if (unit.sustainDamage && !baselineDamaged[index] && next === 1) {
+      audio.play('damage', { volume: 0.4 });
+    } else {
+      audio.play('hit', { volume: 0.5 });
     }
   };
 
   const handleConfirmCasualties = () => {
-    // Remove destroyed units and apply damage
-    const updatedFleet = localFleet
-      .map((unit, index) => {
-        if (selectedUnits.includes(index)) {
-          if (unit.sustainDamage && !unit.damaged) {
-            // Should have been marked as damaged already, but double-check
-            return { ...unit, damaged: true };
-          }
-          // Mark for removal (both damaged sustain units taking 2nd hit, and non-sustain)
-          return null;
+    if (disabled) return;
+
+    const updatedFleet: CombatUnit[] = [];
+    for (let index = 0; index < localFleet.length; index++) {
+      const unit = localFleet[index];
+      const hitsOnUnit = assignedHits[index] ?? 0;
+
+      if (hitsOnUnit <= 0) {
+        // Keep unit as-is (but preserve baseline damaged state)
+        if (unit.sustainDamage && baselineDamaged[index]) {
+          updatedFleet.push({ ...unit, damaged: true });
+        } else {
+          updatedFleet.push(unit);
         }
-        return unit;
-      })
-      .filter((unit): unit is CombatUnit => {
-        if (!unit) return false;
-        // Remove units that are selected AND either don't have sustain or are already damaged
-        const index = localFleet.indexOf(unit);
-        if (selectedUnits.includes(index)) {
-          return unit.sustainDamage && !localFleet[index].damaged; // Keep if sustain and this is first hit
-        }
-        return true;
-      });
+        continue;
+      }
+
+      // Ineligible units should never receive hits; ignore just in case.
+      if (!eligibleByIndex[index]) {
+        updatedFleet.push(unit);
+        continue;
+      }
+
+      if (!unit.sustainDamage) {
+        // Any hit destroys.
+        continue;
+      }
+
+      if (baselineDamaged[index]) {
+        // Already damaged sustain: 1 hit destroys.
+        continue;
+      }
+
+      // Not previously damaged sustain.
+      if (hitsOnUnit >= 2) {
+        continue; // destroyed
+      }
+
+      // First hit: keep but mark damaged.
+      updatedFleet.push({ ...unit, damaged: true });
+    }
 
     onAssignCasualties(updatedFleet);
   };
@@ -93,44 +142,43 @@ export function CasualtyAssignment({
     if (disabled) return;
 
     const casualtyPriority = [...localFleet].map((unit, index) => ({ unit, index }));
-    
-    // Sort by priority: non-sustain first, then by combat value (weakest first)
+
     casualtyPriority.sort((a, b) => {
-      // Already damaged sustain units should be removed first
-      if (a.unit.damaged && !b.unit.damaged) return -1;
-      if (!a.unit.damaged && b.unit.damaged) return 1;
-      
-      // Non-sustain before sustain
+      const aEligible = eligibleByIndex[a.index];
+      const bEligible = eligibleByIndex[b.index];
+      if (aEligible && !bEligible) return -1;
+      if (!aEligible && bEligible) return 1;
+
+      // Already damaged sustain should be removed first.
+      const aAlreadyDamaged = a.unit.sustainDamage && baselineDamaged[a.index];
+      const bAlreadyDamaged = b.unit.sustainDamage && baselineDamaged[b.index];
+      if (aAlreadyDamaged && !bAlreadyDamaged) return -1;
+      if (!aAlreadyDamaged && bAlreadyDamaged) return 1;
+
+      // Non-sustain before sustain.
       if (!a.unit.sustainDamage && b.unit.sustainDamage) return -1;
       if (a.unit.sustainDamage && !b.unit.sustainDamage) return 1;
-      
-      // Lower combat value first (fighters before dreadnoughts)
+
+      // Then weakest first (higher combat number = weaker unit in TI4).
       return b.unit.combat - a.unit.combat;
     });
 
-    const newSelected: number[] = [];
-    const newFleet = [...localFleet];
+    const newHits = new Array(localFleet.length).fill(0);
     let hitsRemaining = hitsToAssign;
 
     for (const { index } of casualtyPriority) {
       if (hitsRemaining <= 0) break;
+      const unit = localFleet[index];
+      const maxAssignable = getMaxAssignableToUnit(unit, index);
+      if (maxAssignable <= 0) continue;
 
-      const unit = newFleet[index];
-      
-      if (unit.sustainDamage && !unit.damaged) {
-        // First hit - mark as damaged
-        newFleet[index] = { ...unit, damaged: true };
-        newSelected.push(index);
-        hitsRemaining--;
-      } else if (!unit.sustainDamage || unit.damaged) {
-        // Destroy unit
-        newSelected.push(index);
-        hitsRemaining--;
-      }
+      const toAssign = Math.min(maxAssignable, hitsRemaining);
+      newHits[index] = toAssign;
+      hitsRemaining -= toAssign;
     }
 
-    setLocalFleet(newFleet);
-    setSelectedUnits(newSelected);
+    setAssignedHits(newHits);
+    setLocalFleet(applyVisualDamageState([...localFleet], newHits));
   };
 
   return (
@@ -183,9 +231,13 @@ export function CasualtyAssignment({
         marginBottom: '12px',
       }}>
         {localFleet.map((unit, index) => {
-          const isSelected = selectedUnits.includes(index);
-          const willBeDestroyed = isSelected && (!unit.sustainDamage || unit.damaged);
-          const willBeDamaged = isSelected && unit.sustainDamage && !unit.damaged;
+          const unitAssignedHits = assignedHits[index] ?? 0;
+          const isEligible = eligibleByIndex[index];
+          const isSelected = unitAssignedHits > 0;
+          const willBeDestroyed =
+            isSelected &&
+            (!unit.sustainDamage || (unit.sustainDamage && (baselineDamaged[index] || unitAssignedHits >= 2)));
+          const willBeDamaged = isSelected && unit.sustainDamage && !baselineDamaged[index] && unitAssignedHits === 1;
 
           return (
             <div
@@ -196,10 +248,10 @@ export function CasualtyAssignment({
                 background: isSelected ? 'rgba(239, 68, 68, 0.2)' : 'rgba(30, 41, 59, 0.6)',
                 border: `2px solid ${isSelected ? '#ef4444' : '#475569'}`,
                 borderRadius: '6px',
-                cursor: disabled ? 'not-allowed' : 'pointer',
+                cursor: disabled || !isEligible ? 'not-allowed' : 'pointer',
                 textAlign: 'center',
                 position: 'relative',
-                opacity: willBeDestroyed ? 0.5 : 1,
+                opacity: !isEligible ? 0.35 : willBeDestroyed ? 0.5 : 1,
                 transform: isSelected ? 'scale(0.95)' : 'scale(1)',
                 transition: 'all 0.2s',
               }}
@@ -214,12 +266,35 @@ export function CasualtyAssignment({
               </div>
               {unit.sustainDamage && (
                 <div style={{ fontSize: '9px', color: '#fbbf24', marginTop: '2px' }}>
-                  {unit.damaged ? 'DAMAGED' : 'SUSTAIN'}
+                  {baselineDamaged[index] || unit.damaged ? 'DAMAGED' : 'SUSTAIN'}
                 </div>
               )}
               <div style={{ fontSize: '10px', color: '#94a3b8', marginTop: '2px' }}>
                 {unit.combat}+
               </div>
+
+              {isSelected && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: '6px',
+                    right: '6px',
+                    width: '18px',
+                    height: '18px',
+                    borderRadius: '9px',
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: '11px',
+                    fontWeight: '700',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                  title={`${unitAssignedHits} hit${unitAssignedHits !== 1 ? 's' : ''} assigned`}
+                >
+                  {unitAssignedHits}
+                </div>
+              )}
             </div>
           );
         })}

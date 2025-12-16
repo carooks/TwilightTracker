@@ -24,7 +24,7 @@ When prompted:
 After deployment completes, add environment variables:
 ```bash
 netlify env:set VITE_SUPABASE_URL "https://sltpnxrgbxwffwbzupls.supabase.co"
-netlify env:set VITE_SUPABASE_ANON_KEY "sb_secret_f6MAe1NsL2iIAveH_V-D4g_K9GprX4I"
+netlify env:set VITE_SUPABASE_ANON_KEY "<YOUR_SUPABASE_PUBLIC_ANON_KEY>"
 ```
 
 Then redeploy with the env vars:
@@ -75,7 +75,7 @@ git push -u origin main
 
    **Variable 2:**
    - Key: `VITE_SUPABASE_ANON_KEY`
-   - Value: `sb_secret_f6MAe1NsL2iIAveH_V-D4g_K9GprX4I`
+  - Value: `<YOUR_SUPABASE_PUBLIC_ANON_KEY>`
    - Scopes: Check all
 
 4. Click **"Save"**

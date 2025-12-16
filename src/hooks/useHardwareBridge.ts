@@ -20,9 +20,20 @@ export function useHardwareBridge(options: UseHardwareBridgeOptions = {}) {
     onEndTurn,
     onControllerBound,
     onRawEvent,
-    wsUrl = import.meta.env.VITE_HARDWARE_BRIDGE_URL || 'ws://localhost:4000/ws',
+    // IMPORTANT:
+    // - This must point to the hardware bridge WebSocket endpoint (server/server.js uses /hardware-ws).
+    // - If the web app is served over HTTPS, browsers will block ws:// (mixed content); you must use wss://.
+    wsUrl = import.meta.env.VITE_HARDWARE_BRIDGE_URL || 'ws://localhost:3001/hardware-ws',
     enabled = true,
   } = options;
+
+  const resolvedWsUrl = (() => {
+    // Auto-upgrade to wss:// when running on an https page to avoid mixed-content failures.
+    if (typeof window !== 'undefined' && window.location?.protocol === 'https:' && wsUrl.startsWith('ws://')) {
+      return `wss://${wsUrl.slice('ws://'.length)}`;
+    }
+    return wsUrl;
+  })();
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
@@ -122,8 +133,8 @@ export function useHardwareBridge(options: UseHardwareBridgeOptions = {}) {
     }
 
     try {
-      console.log(`[Hardware Bridge] Connecting to ${wsUrl}...`);
-      const ws = new WebSocket(wsUrl);
+      console.log(`[Hardware Bridge] Connecting to ${resolvedWsUrl}...`);
+      const ws = new WebSocket(resolvedWsUrl);
 
       ws.onopen = () => {
         console.log('[Hardware Bridge] Connected successfully');
@@ -160,7 +171,7 @@ export function useHardwareBridge(options: UseHardwareBridgeOptions = {}) {
     } catch (error) {
       console.error('[Hardware Bridge] Failed to create WebSocket:', error);
     }
-  }, [enabled, wsUrl, handleMessage]);
+  }, [enabled, resolvedWsUrl, handleMessage]);
 
   const disconnect = useCallback(() => {
     if (reconnectTimeoutRef.current) {

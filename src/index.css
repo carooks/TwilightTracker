@@ -89,6 +89,112 @@ input, select, textarea {
   font-family: inherit;
 }
 
+/* ===== MODE SELECTION (TITLE SCREEN) ===== */
+.mode-selection {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background-image: url(/Title%20Screen.png);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow-y: auto;
+}
+
+.mode-selection__scrim {
+  display: none;
+}
+
+.mode-selection__content {
+  position: relative;
+  width: min(980px, 92vw);
+  padding: 1.5rem 1rem 2.5rem;
+}
+
+.mode-selection__header {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 1.1rem;
+}
+
+.mode-selection__title {
+  color: rgba(229, 231, 235, 0.92);
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-size: 0.82rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: var(--ns-radius-pill);
+  border: 1px solid rgba(148, 163, 253, 0.35);
+  background: rgba(11, 16, 36, 0.62);
+  backdrop-filter: blur(10px);
+}
+
+.mode-selection__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1.1rem;
+}
+
+.mode-card {
+  text-align: left;
+  background: radial-gradient(circle at top left, rgba(79, 70, 229, 0.12), rgba(15, 23, 42, 0.92));
+  border-radius: var(--ns-radius-xl);
+  border: 1px solid var(--ns-border-bright);
+  padding: 1.25rem 1.25rem;
+  cursor: pointer;
+  box-shadow: var(--ns-shadow-panel);
+  backdrop-filter: blur(10px);
+  transition:
+    transform var(--ns-transition-med),
+    box-shadow var(--ns-transition-med),
+    border-color var(--ns-transition-fast);
+}
+
+.mode-card--primary {
+  background: radial-gradient(circle at top left, rgba(34, 211, 238, 0.14), rgba(168, 85, 247, 0.12), rgba(15, 23, 42, 0.92));
+  border-width: 2px;
+  box-shadow: var(--ns-shadow-panel), 0 0 22px rgba(251, 191, 36, 0.12);
+}
+
+.mode-card:hover,
+.mode-card--hover {
+  transform: translateY(-4px);
+  box-shadow: var(--ns-shadow-panel), var(--ns-shadow-glow);
+}
+
+.mode-card:focus-visible {
+  outline: 2px solid rgba(248, 250, 252, 0.8);
+  outline-offset: 3px;
+}
+
+.mode-card__title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  margin-bottom: 0.4rem;
+}
+
+.mode-card__desc {
+  color: var(--ns-text-muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mode-card {
+    transition: none;
+  }
+
+  .mode-card:hover,
+  .mode-card--hover {
+    transform: none;
+  }
+}
+
 /* ===== PHASE BUTTONS ===== */
 .phase-buttons-container {
   display: flex;

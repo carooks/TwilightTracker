@@ -65,7 +65,9 @@ Once local testing works:
    - Site settings → Environment variables
    - Add:
      - `VITE_SUPABASE_URL` = `https://sltpnxrgbxwffwbzupls.supabase.co`
-     - `VITE_SUPABASE_ANON_KEY` = `sb_secret_f6MAe1NsL2iIAveH_V-D4g_K9GprX4I`
+       - `VITE_SUPABASE_ANON_KEY` = `<YOUR_SUPABASE_PUBLIC_ANON_KEY>`
+       - Ensure that you do not expose your secret keys in public repositories.
+       - Use environment variables to manage sensitive information securely.
 
 3. **Trigger deploy:**
    - Go to Deploys tab

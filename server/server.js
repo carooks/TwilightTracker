@@ -22,6 +22,19 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json());
 
+// Minimal request logging (helps in Railway where missing routes otherwise show no logs)
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on('finish', () => {
+    // Only log non-2xx by default to avoid noisy logs
+    if (res.statusCode >= 300) {
+      const ms = Date.now() - start;
+      console.log(`[HTTP] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${ms}ms)`);
+    }
+  });
+  next();
+});
+
 const PORT = process.env.PORT || 3001;
 
 // Root endpoint for Railway to detect the service
@@ -44,6 +57,10 @@ const rooms = new Map();
 const connections = new Map();
 // Hardware controller bindings: controllerId -> { [playerSlot: number]: playerId }
 const controllerBindings = new Map();
+
+// Registered multiplayer room codes (used to bridge Supabase-created rooms into this API)
+// roomCode -> { code, source, roomId, registeredAt, lastSeenAt }
+const registeredRooms = new Map();
 
 // Generate a simple 6-character room code
 function generateRoomCode() {
@@ -121,17 +138,346 @@ app.post('/api/rooms/join', (req, res) => {
 
 // Get room info
 app.get('/api/rooms/:roomCode', (req, res) => {
-  const room = rooms.get(req.params.roomCode.toUpperCase());
-  
-  if (!room) {
-    return res.status(404).json({ error: 'Room not found' });
+  const roomCode = req.params.roomCode.toUpperCase();
+  const room = rooms.get(roomCode);
+
+  if (room) {
+    return res.json({
+      code: room.code,
+      players: room.players,
+      gameState: room.gameState,
+    });
   }
-  
-  res.json({
-    code: room.code,
-    players: room.players,
-    gameState: room.gameState,
+
+  // Fallback: registered room codes (e.g. Supabase multiplayer)
+  const reg = registeredRooms.get(roomCode);
+  if (reg) {
+    registeredRooms.set(roomCode, { ...reg, lastSeenAt: Date.now() });
+    return res.json({
+      code: roomCode,
+      players: [],
+      gameState: null,
+      registered: true,
+      source: reg.source,
+      roomId: reg.roomId,
+    });
+  }
+
+  return res.status(404).json({ error: 'Room not found' });
+});
+
+// Back-compat endpoint:
+// - /api/rooms?roomcode=ABC123 (or roomCode/code)
+// - /api/rooms (no query) -> list known rooms (legacy in-memory + registered)
+app.get('/api/rooms', (req, res) => {
+  const raw = req.query.roomcode || req.query.roomCode || req.query.code;
+
+  // If no room code provided, return a list of rooms for controller discovery.
+  if (!raw || typeof raw !== 'string') {
+    const legacyRooms = Array.from(rooms.values()).map((r) => ({
+      code: r.code,
+      source: 'legacy',
+      createdAt: r.createdAt,
+      playersCount: Array.isArray(r.players) ? r.players.length : 0,
+    }));
+
+    const bridgedRooms = Array.from(registeredRooms.values()).map((r) => ({
+      code: r.code,
+      source: r.source,
+      roomId: r.roomId,
+      registeredAt: r.registeredAt,
+      lastSeenAt: r.lastSeenAt,
+    }));
+
+    // De-duplicate by code (prefer bridged/registered entries)
+    const map = new Map();
+    for (const r of legacyRooms) map.set(r.code, r);
+    for (const r of bridgedRooms) map.set(r.code, r);
+
+    const list = Array.from(map.values()).sort((a, b) => (a.code || '').localeCompare(b.code || ''));
+    return res.json({ rooms: list, count: list.length });
+  }
+
+  const roomCode = raw.toUpperCase();
+  const room = rooms.get(roomCode);
+  if (room) {
+    return res.json({
+      code: room.code,
+      players: room.players,
+      gameState: room.gameState,
+    });
+  }
+
+  // Fallback: registered room codes (e.g. Supabase multiplayer)
+  const reg = registeredRooms.get(roomCode);
+  if (reg) {
+    registeredRooms.set(roomCode, { ...reg, lastSeenAt: Date.now() });
+    return res.json({
+      code: roomCode,
+      players: [],
+      gameState: null,
+      registered: true,
+      source: reg.source,
+      roomId: reg.roomId,
+    });
+  }
+
+  return res.status(404).json({
+    error: 'Room not found',
+    roomCode,
+    hint: 'This server stores legacy rooms in-memory and also supports bridged registrations. If you are using Supabase multiplayer, the host must register the room code with /api/rooms/register.'
   });
+});
+
+// Register a room code (used by the host UI when rooms are created in Supabase)
+app.post('/api/rooms/register', (req, res) => {
+  const { roomCode, code, roomId, source } = req.body || {};
+  const raw = (roomCode || code);
+
+  if (!raw || typeof raw !== 'string') {
+    return res.status(400).json({ error: 'roomCode must be provided' });
+  }
+
+  const normalized = raw.trim().toUpperCase();
+  // Keep validation loose but helpful: 6 chars, alphanumeric.
+  if (normalized.length !== 6 || !/^[A-Z0-9]{6}$/.test(normalized)) {
+    return res.status(400).json({ error: 'roomCode must be a 6-character alphanumeric code' });
+  }
+
+  const now = Date.now();
+  const prev = registeredRooms.get(normalized);
+  const entry = {
+    code: normalized,
+    source: typeof source === 'string' && source ? source : 'supabase',
+    roomId: typeof roomId === 'string' && roomId ? roomId : (prev?.roomId ?? null),
+    registeredAt: prev?.registeredAt ?? now,
+    lastSeenAt: now,
+  };
+
+  registeredRooms.set(normalized, entry);
+  console.log(`[ROOM REGISTERED] Code: ${normalized} (source=${entry.source})`);
+
+  return res.json({ ok: true, room: entry });
+});
+
+// ============================================================================
+// ROOM ACTION REST ENDPOINTS
+// ============================================================================
+
+function getRoomFromRequest(req, res) {
+  const roomCode = req.params.roomCode.toUpperCase();
+  const room = rooms.get(roomCode);
+  if (!room) {
+    res.status(404).json({ success: false, error: 'Room not found' });
+    return null;
+  }
+  return room;
+}
+
+function requireGameState(room, res) {
+  if (!room.gameState || typeof room.gameState !== 'object') {
+    res.status(400).json({ success: false, error: 'Game state not initialized for this room' });
+    return null;
+  }
+  if (!Array.isArray(room.gameState.players)) {
+    res.status(400).json({ success: false, error: 'Game state players not initialized for this room' });
+    return null;
+  }
+  return room.gameState;
+}
+
+function resolveActivePlayerId(state) {
+  if (state.currentPhase === 'Action' && Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
+    return state.turnOrder[state.currentPlayerIndex];
+  }
+  return state.players?.[state.currentPlayerIndex]?.id;
+}
+
+function advanceToNextPlayerIndex(state) {
+  // Action phase: respect turn order and skip passed players
+  if (state.currentPhase === 'Action' && Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
+    const turnOrderLength = state.turnOrder.length;
+    let nextIndex = (state.currentPlayerIndex + 1) % turnOrderLength;
+    let attempts = 0;
+
+    while (attempts < turnOrderLength) {
+      const nextPlayerId = state.turnOrder[nextIndex];
+      const nextPlayer = state.players.find((p) => p.id === nextPlayerId);
+      if (nextPlayer && !nextPlayer.hasPassed) {
+        return nextIndex;
+      }
+      nextIndex = (nextIndex + 1) % turnOrderLength;
+      attempts++;
+    }
+
+    // Everyone has passed; keep the index where it is.
+    return state.currentPlayerIndex;
+  }
+
+  // Other phases: simple round-robin
+  if (!Array.isArray(state.players) || state.players.length === 0) return 0;
+  return (state.currentPlayerIndex + 1) % state.players.length;
+}
+
+function broadcastGameState(roomCode, gameState) {
+  broadcastToRoom(roomCode.toUpperCase(), {
+    type: 'GAME_STATE_UPDATED',
+    gameState,
+  });
+}
+
+// Set speaker (playerId)
+app.post('/api/rooms/:roomCode/speaker/set', (req, res) => {
+  const room = getRoomFromRequest(req, res);
+  if (!room) return;
+
+  const state = requireGameState(room, res);
+  if (!state) return;
+
+  const { playerId } = req.body || {};
+  if (!playerId || typeof playerId !== 'string') {
+    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  }
+
+  const exists = state.players.some((p) => p.id === playerId);
+  if (!exists) {
+    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  }
+
+  state.speakerPlayerId = playerId;
+  broadcastGameState(room.code, state);
+  res.json({ success: true });
+});
+
+// Unset speaker
+app.post('/api/rooms/:roomCode/speaker/unset', (req, res) => {
+  const room = getRoomFromRequest(req, res);
+  if (!room) return;
+
+  const state = requireGameState(room, res);
+  if (!state) return;
+
+  state.speakerPlayerId = null;
+  broadcastGameState(room.code, state);
+  res.json({ success: true });
+});
+
+// Set strategy (playerId + strategyId)
+app.post('/api/rooms/:roomCode/strategy/set', (req, res) => {
+  const room = getRoomFromRequest(req, res);
+  if (!room) return;
+
+  const state = requireGameState(room, res);
+  if (!state) return;
+
+  const { playerId, strategyId, strategyCard } = req.body || {};
+  if (!playerId || typeof playerId !== 'string') {
+    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  }
+
+  const cardValue = (typeof strategyCard === 'string' && strategyCard.trim() !== '')
+    ? strategyCard
+    : (typeof strategyId === 'string' ? strategyId : null);
+
+  if (!cardValue || cardValue.trim() === '') {
+    return res.status(400).json({ success: false, error: 'strategyId or strategyCard must be provided' });
+  }
+
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) {
+    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  }
+
+  player.strategyCard = cardValue;
+  broadcastGameState(room.code, state);
+  res.json({ success: true });
+});
+
+// Unset strategy (playerId)
+app.post('/api/rooms/:roomCode/strategy/unset', (req, res) => {
+  const room = getRoomFromRequest(req, res);
+  if (!room) return;
+
+  const state = requireGameState(room, res);
+  if (!state) return;
+
+  const { playerId } = req.body || {};
+  if (!playerId || typeof playerId !== 'string') {
+    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  }
+
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) {
+    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  }
+
+  delete player.strategyCard;
+  broadcastGameState(room.code, state);
+  res.json({ success: true });
+});
+
+// End turn (playerId must be active player)
+app.post('/api/rooms/:roomCode/turn/end', (req, res) => {
+  const room = getRoomFromRequest(req, res);
+  if (!room) return;
+
+  const state = requireGameState(room, res);
+  if (!state) return;
+
+  const { playerId } = req.body || {};
+  if (!playerId || typeof playerId !== 'string') {
+    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  }
+
+  const activePlayerId = resolveActivePlayerId(state);
+  if (!activePlayerId) {
+    return res.status(400).json({ success: false, error: 'Unable to resolve active player' });
+  }
+  if (playerId !== activePlayerId) {
+    return res.status(400).json({ success: false, error: 'Only the active player can end the turn' });
+  }
+
+  state.currentTurnStartTime = null;
+  state.currentPlayerIndex = advanceToNextPlayerIndex(state);
+  state.activePlayerId = resolveActivePlayerId(state);
+
+  broadcastGameState(room.code, state);
+  res.json({ success: true });
+});
+
+// Pass (playerId must be active player)
+app.post('/api/rooms/:roomCode/pass', (req, res) => {
+  const room = getRoomFromRequest(req, res);
+  if (!room) return;
+
+  const state = requireGameState(room, res);
+  if (!state) return;
+
+  const { playerId } = req.body || {};
+  if (!playerId || typeof playerId !== 'string') {
+    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  }
+
+  const activePlayerId = resolveActivePlayerId(state);
+  if (!activePlayerId) {
+    return res.status(400).json({ success: false, error: 'Unable to resolve active player' });
+  }
+  if (playerId !== activePlayerId) {
+    return res.status(400).json({ success: false, error: 'Only the active player can pass' });
+  }
+
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) {
+    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  }
+
+  player.hasPassed = true;
+  state.currentTurnStartTime = null;
+  state.currentPlayerIndex = advanceToNextPlayerIndex(state);
+  state.activePlayerId = resolveActivePlayerId(state);
+
+  broadcastGameState(room.code, state);
+  res.json({ success: true });
 });
 
 // WebSocket server (multiplayer) - mounted on /ws path
@@ -400,4 +746,17 @@ setInterval(() => {
       console.log(`[CLEANUP] Removed old room ${code}`);
     }
   });
+
+  registeredRooms.forEach((room, code) => {
+    const last = room.lastSeenAt || room.registeredAt || 0;
+    if (last && now - last > hourMs * 4) { // 4 hours
+      registeredRooms.delete(code);
+      console.log(`[CLEANUP] Removed registered room ${code}`);
+    }
+  });
 }, hourMs);
+
+// Final JSON 404 handler (so bad routes show up clearly)
+app.use((req, res) => {
+  res.status(404).json({ error: 'Not found', path: req.originalUrl });
+});

@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Player, CombatUnit, CombatStep } from '../types';
-import { BattleCanvas } from './BattleCanvas';
+import { BattleCanvas } from './BattleCanvasPixi';
 import { CasualtyAssignment } from './CasualtyAssignment';
 import { useBattleSync } from '../hooks/useBattleSync';
 import { useAudio } from '../hooks/useAudio';
+import { rollD10 } from '../utils/dice';
+import { ManualDiceEntry } from './ManualDiceEntry';
 
 interface MultiplayerBattleSimulatorProps {
   players: Player[];
@@ -35,11 +37,70 @@ const COMBAT_STEPS: { step: CombatStep; label: string; description: string }[] =
   { step: 'complete', label: 'Round Complete', description: 'Check for victory or continue to next round' },
 ];
 
+function countCombatHits(rolls: number[], fleet: CombatUnit[]): number {
+  let hits = 0;
+  let dieIndex = 0;
+  for (const unit of fleet) {
+    for (let i = 0; i < unit.attack; i++) {
+      const roll = rolls[dieIndex];
+      if (roll != null && roll <= unit.combat) {
+        hits++;
+      }
+      dieIndex++;
+    }
+  }
+  return hits;
+}
+
+type UnitOverride = {
+  attack?: number;
+  combat?: number;
+  sustainDamage?: boolean;
+  afb?: { dice?: number; hit?: number };
+  spaceCannon?: { dice?: number; hit?: number };
+};
+type UnitOverrideByKey = Record<string, UnitOverride>;
+
+const TI4_UNIT_II_PRESET: UnitOverrideByKey = {
+  fighter: { combat: 8 },
+  destroyer: { combat: 8, afb: { dice: 3, hit: 6 } },
+  cruiser: { combat: 6 },
+  dreadnought: { attack: 2, combat: 5 },
+  pds: { spaceCannon: { dice: 2, hit: 5 } },
+};
+
+function mergeUnitTemplate(
+  base: Omit<CombatUnit, 'damaged'>,
+  override?: UnitOverride
+): Omit<CombatUnit, 'damaged'> {
+  if (!override) return base;
+
+  const mergeDiceHit = (
+    baseValue?: { dice: number; hit: number },
+    overrideValue?: { dice?: number; hit?: number }
+  ): { dice: number; hit: number } | undefined => {
+    if (!baseValue && !overrideValue) return undefined;
+    return {
+      dice: overrideValue?.dice ?? baseValue?.dice ?? 0,
+      hit: overrideValue?.hit ?? baseValue?.hit ?? 0,
+    };
+  };
+
+  return {
+    ...base,
+    ...override,
+    afb: mergeDiceHit(base.afb, override.afb),
+    spaceCannon: mergeDiceHit(base.spaceCannon, override.spaceCannon),
+  };
+}
+
 function FleetBuilder({
   playerName,
   playerColor,
   fleet,
   onFleetChange,
+  unitOverrides,
+  onUnitOverridesChange,
   disabled,
 }: {
   playerId: string;
@@ -47,6 +108,8 @@ function FleetBuilder({
   playerColor: string;
   fleet: Record<string, number>;
   onFleetChange: (fleet: Record<string, number>) => void;
+  unitOverrides: UnitOverrideByKey;
+  onUnitOverridesChange: (overrides: UnitOverrideByKey) => void;
   disabled: boolean;
 }) {
   return (
@@ -82,6 +145,209 @@ function FleetBuilder({
           </label>
         ))}
       </div>
+
+      {/* Per-player unit stat overrides (for faction units / upgrades) */}
+      {!disabled && (
+        <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid rgba(148, 163, 184, 0.25)' }}>
+          <div style={{ color: '#fbbf24', fontSize: '13px', fontWeight: '600', marginBottom: '8px' }}>
+            Unit Stat Overrides (this side only)
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr 0.8fr 0.9fr', gap: '8px', alignItems: 'center' }}>
+            <div style={{ color: '#94a3b8', fontSize: '11px' }}>Unit</div>
+            <div style={{ color: '#94a3b8', fontSize: '11px' }}>Dice</div>
+            <div style={{ color: '#94a3b8', fontSize: '11px' }}>Hit ≤</div>
+            <div style={{ color: '#94a3b8', fontSize: '11px' }}>Sustain</div>
+
+            {Object.entries(UNIT_TYPES).map(([key, base]) => {
+              const current = mergeUnitTemplate(base, unitOverrides[key]);
+              return (
+                <div
+                  key={`override-${key}`}
+                  style={{
+                    display: 'contents',
+                  }}
+                >
+                  <div style={{ color: '#e2e8f0', fontSize: '12px' }}>{base.type}</div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={6}
+                    className="ns-input"
+                    value={current.attack}
+                    onChange={(e) => {
+                      const nextAttack = Math.max(0, Math.min(6, Number(e.target.value)));
+                      onUnitOverridesChange({
+                        ...unitOverrides,
+                        [key]: { ...(unitOverrides[key] || {}), attack: nextAttack },
+                      });
+                    }}
+                    style={{ width: '100%', padding: '6px 8px' }}
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={10}
+                    className="ns-input"
+                    value={current.combat}
+                    onChange={(e) => {
+                      const nextCombat = Math.max(0, Math.min(10, Number(e.target.value)));
+                      onUnitOverridesChange({
+                        ...unitOverrides,
+                        [key]: { ...(unitOverrides[key] || {}), combat: nextCombat },
+                      });
+                    }}
+                    style={{ width: '100%', padding: '6px 8px' }}
+                  />
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#e2e8f0', fontSize: '12px' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(current.sustainDamage)}
+                      onChange={(e) => {
+                        onUnitOverridesChange({
+                          ...unitOverrides,
+                          [key]: { ...(unitOverrides[key] || {}), sustainDamage: e.target.checked },
+                        });
+                      }}
+                    />
+                    <span style={{ color: '#94a3b8' }}>On</span>
+                  </label>
+
+                  {(base.afb || base.spaceCannon) && (
+                    <div style={{ gridColumn: '1 / -1', padding: '8px 10px', marginBottom: '8px', borderRadius: '6px', background: 'rgba(30, 41, 59, 0.45)' }}>
+                      {base.afb && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: base.spaceCannon ? '8px' : 0 }}>
+                          <div style={{ color: '#fbbf24', fontSize: '12px', fontWeight: '600', width: '140px' }}>AFB</div>
+                          <div style={{ color: '#94a3b8', fontSize: '12px' }}>Dice</div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={6}
+                            className="ns-input"
+                            value={current.afb?.dice ?? 0}
+                            onChange={(e) => {
+                              const dice = Math.max(0, Math.min(6, Number(e.target.value)));
+                              onUnitOverridesChange({
+                                ...unitOverrides,
+                                [key]: {
+                                  ...(unitOverrides[key] || {}),
+                                  afb: { ...(current.afb || { dice: 0, hit: 9 }), dice },
+                                },
+                              });
+                            }}
+                            style={{ width: '90px', padding: '6px 8px' }}
+                          />
+                          <div style={{ color: '#94a3b8', fontSize: '12px' }}>Hit ≤</div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10}
+                            className="ns-input"
+                            value={current.afb?.hit ?? 9}
+                            onChange={(e) => {
+                              const hit = Math.max(0, Math.min(10, Number(e.target.value)));
+                              onUnitOverridesChange({
+                                ...unitOverrides,
+                                [key]: {
+                                  ...(unitOverrides[key] || {}),
+                                  afb: { ...(current.afb || { dice: 0, hit: 9 }), hit },
+                                },
+                              });
+                            }}
+                            style={{ width: '90px', padding: '6px 8px' }}
+                          />
+                        </div>
+                      )}
+
+                      {base.spaceCannon && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ color: '#fbbf24', fontSize: '12px', fontWeight: '600', width: '140px' }}>Space Cannon</div>
+                          <div style={{ color: '#94a3b8', fontSize: '12px' }}>Dice</div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={6}
+                            className="ns-input"
+                            value={current.spaceCannon?.dice ?? 0}
+                            onChange={(e) => {
+                              const dice = Math.max(0, Math.min(6, Number(e.target.value)));
+                              onUnitOverridesChange({
+                                ...unitOverrides,
+                                [key]: {
+                                  ...(unitOverrides[key] || {}),
+                                  spaceCannon: { ...(current.spaceCannon || { dice: 0, hit: 6 }), dice },
+                                },
+                              });
+                            }}
+                            style={{ width: '90px', padding: '6px 8px' }}
+                          />
+                          <div style={{ color: '#94a3b8', fontSize: '12px' }}>Hit ≤</div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10}
+                            className="ns-input"
+                            value={current.spaceCannon?.hit ?? 6}
+                            onChange={(e) => {
+                              const hit = Math.max(0, Math.min(10, Number(e.target.value)));
+                              onUnitOverridesChange({
+                                ...unitOverrides,
+                                [key]: {
+                                  ...(unitOverrides[key] || {}),
+                                  spaceCannon: { ...(current.spaceCannon || { dice: 0, hit: 6 }), hit },
+                                },
+                              });
+                            }}
+                            style={{ width: '90px', padding: '6px 8px' }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="ns-button"
+              onClick={() => {
+                const merged: UnitOverrideByKey = { ...unitOverrides };
+                for (const key of Object.keys(TI4_UNIT_II_PRESET)) {
+                  merged[key] = {
+                    ...(unitOverrides[key] || {}),
+                    ...TI4_UNIT_II_PRESET[key],
+                    afb: {
+                      ...(unitOverrides[key]?.afb || {}),
+                      ...(TI4_UNIT_II_PRESET[key]?.afb || {}),
+                    },
+                    spaceCannon: {
+                      ...(unitOverrides[key]?.spaceCannon || {}),
+                      ...(TI4_UNIT_II_PRESET[key]?.spaceCannon || {}),
+                    },
+                  };
+                }
+
+                onUnitOverridesChange(merged);
+              }}
+              style={{ fontSize: '12px', marginRight: '8px' }}
+              title="Applies common TI4 Unit II combat stats for this side"
+            >
+              Apply Unit II Preset
+            </button>
+            <button
+              type="button"
+              className="ns-button"
+              onClick={() => onUnitOverridesChange({})}
+              style={{ fontSize: '12px' }}
+            >
+              Reset Overrides
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -93,6 +359,7 @@ function DiceRoller({
   fleet,
   currentPlayerId,
   isMyTurn,
+  isHost,
   onRollDice,
   rolls,
   disabled,
@@ -103,17 +370,31 @@ function DiceRoller({
   fleet: CombatUnit[];
   currentPlayerId?: string;
   isMyTurn: boolean;
+  isHost: boolean;
   onRollDice: (rolls: number[]) => void;
   rolls: number[];
   disabled: boolean;
 }) {
   const totalDice = fleet.reduce((sum, unit) => sum + unit.attack, 0);
   const canRoll = isMyTurn && currentPlayerId === playerId && !disabled;
+  const canControl = (canRoll || isHost) && !disabled;
+  const [entryMode, setEntryMode] = useState<'roll' | 'manual'>('roll');
+  const [manualValues, setManualValues] = useState<Array<number | null>>([]);
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const handleRoll = () => {
-    const newRolls = Array.from({ length: totalDice }, () => Math.floor(Math.random() * 10) + 1);
+    const newRolls = rollD10(totalDice);
     onRollDice(newRolls);
     // Audio is played by parent component
+  };
+
+  const handleApplyManual = () => {
+    if (manualValues.length !== totalDice || manualValues.some((v) => v == null)) {
+      setManualError(`Enter exactly ${totalDice} dice (1-10).`);
+      return;
+    }
+    setManualError(null);
+    onRollDice(manualValues.map((v) => v as number));
   };
 
   const hits = rolls.filter((roll, idx) => {
@@ -138,14 +419,63 @@ function DiceRoller({
         <div style={{ color: '#94a3b8', fontSize: '14px' }}>{totalDice} dice</div>
       </div>
 
-      {canRoll && (
-        <button
-          className="ns-button ns-button--primary"
-          onClick={handleRoll}
-          style={{ width: '100%', marginBottom: '12px' }}
-        >
-          🎲 Roll {totalDice} Dice
-        </button>
+      {canControl && rolls.length === 0 && (
+        <div style={{ marginBottom: '12px' }}>
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+            <button
+              type="button"
+              className={`ns-button${entryMode === 'roll' ? ' ns-button--primary' : ''}`}
+              onClick={() => {
+                setEntryMode('roll');
+                setManualError(null);
+              }}
+              style={{ flex: 1, fontSize: '12px', padding: '8px 10px' }}
+            >
+              🎲 Roll in App
+            </button>
+            <button
+              type="button"
+              className={`ns-button${entryMode === 'manual' ? ' ns-button--primary' : ''}`}
+              onClick={() => {
+                setEntryMode('manual');
+                setManualError(null);
+              }}
+              style={{ flex: 1, fontSize: '12px', padding: '8px 10px' }}
+            >
+              ⌨️ Enter Rolls
+            </button>
+          </div>
+
+          {entryMode === 'roll' ? (
+            <button
+              className="ns-button ns-button--primary"
+              onClick={handleRoll}
+              style={{ width: '100%' }}
+            >
+              🎲 Roll {totalDice} Dice
+            </button>
+          ) : (
+            <div>
+              <ManualDiceEntry
+                count={totalDice}
+                values={manualValues}
+                onChange={setManualValues}
+                disabled={!canControl}
+              />
+              {manualError && (
+                <div style={{ color: '#f97373', fontSize: '12px', marginBottom: '8px' }}>{manualError}</div>
+              )}
+              <button
+                type="button"
+                className="ns-button ns-button--primary"
+                onClick={handleApplyManual}
+                style={{ width: '100%' }}
+              >
+                Use Entered Rolls
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       {rolls.length > 0 && (
@@ -186,7 +516,7 @@ function DiceRoller({
 
       {!canRoll && rolls.length === 0 && (
         <div style={{ color: '#64748b', fontSize: '14px', textAlign: 'center', padding: '12px' }}>
-          {isMyTurn ? 'Waiting for dice roll...' : 'Waiting for opponent...'}
+          {canControl ? 'Ready to roll.' : isMyTurn ? 'Waiting for dice roll...' : 'Waiting for opponent...'}
         </div>
       )}
     </div>
@@ -209,15 +539,55 @@ export function MultiplayerBattleSimulator({
   const [defenderRolls, setDefenderRolls] = useState<number[]>([]);
   const [attackerFleet, setAttackerFleet] = useState<CombatUnit[]>([]);
   const [defenderFleet, setDefenderFleet] = useState<CombatUnit[]>([]);
+  const [attackerUnitOverrides, setAttackerUnitOverrides] = useState<UnitOverrideByKey>({});
+  const [defenderUnitOverrides, setDefenderUnitOverrides] = useState<UnitOverrideByKey>({});
   const [afbRolls, setAfbRolls] = useState<{ attacker: number[]; defender: number[] }>({ attacker: [], defender: [] });
   const [spaceCannonRolls, setSpaceCannonRolls] = useState<{ attacker: number[]; defender: number[] }>({ attacker: [], defender: [] });
   const [attackerRetreating, setAttackerRetreating] = useState(false);
   const [defenderRetreating, setDefenderRetreating] = useState(false);
   const [syncEnabled, setSyncEnabled] = useState(false);
 
+  const [manualAfbAttackerValues, setManualAfbAttackerValues] = useState<Array<number | null>>([]);
+  const [manualAfbDefenderValues, setManualAfbDefenderValues] = useState<Array<number | null>>([]);
+  const [manualSpcDefenderValues, setManualSpcDefenderValues] = useState<Array<number | null>>([]);
+
   const attacker = players.find((p) => p.id === selectedAttacker);
   const defender = players.find((p) => p.id === selectedDefender);
   const audio = useAudio();
+  const battleEndSoundPlayedRef = useRef(false);
+
+  // Play victory/defeat sound once when the battle ends.
+  useEffect(() => {
+    if (currentStep !== 'complete') {
+      battleEndSoundPlayedRef.current = false;
+      return;
+    }
+
+    const attackerAlive = attackerFleet.some((u) => u.attack > 0);
+    const defenderAlive = defenderFleet.some((u) => u.attack > 0);
+
+    if (attackerAlive && defenderAlive) return;
+    if (battleEndSoundPlayedRef.current) return;
+    battleEndSoundPlayedRef.current = true;
+
+    if (currentPlayerId === selectedAttacker && attackerAlive && !defenderAlive) {
+      audio.play('victory', { volume: 0.8 });
+    } else if (currentPlayerId === selectedDefender && defenderAlive && !attackerAlive) {
+      audio.play('victory', { volume: 0.8 });
+    } else if (currentPlayerId === selectedAttacker && !attackerAlive) {
+      audio.play('defeat', { volume: 0.6 });
+    } else if (currentPlayerId === selectedDefender && !defenderAlive) {
+      audio.play('defeat', { volume: 0.6 });
+    }
+  }, [
+    currentStep,
+    attackerFleet,
+    defenderFleet,
+    currentPlayerId,
+    selectedAttacker,
+    selectedDefender,
+    audio,
+  ]);
 
   // Battle sync hook
   const handleBattleUpdate = useCallback((state: any) => {
@@ -228,6 +598,8 @@ export function MultiplayerBattleSimulator({
       setSelectedDefender(state.defenderId);
       setAttackerFleet(state.attackerFleet);
       setDefenderFleet(state.defenderFleet);
+      setAttackerUnitOverrides(state.attackerUnitOverrides || {});
+      setDefenderUnitOverrides(state.defenderUnitOverrides || {});
       setCurrentStep(state.currentStep);
       setCurrentRound(state.currentRound);
       setAttackerRolls(state.attackerRolls);
@@ -264,6 +636,8 @@ export function MultiplayerBattleSimulator({
         defenderId: selectedDefender,
         attackerFleet,
         defenderFleet,
+        attackerUnitOverrides,
+        defenderUnitOverrides,
         currentStep,
         currentRound,
         attackerRolls,
@@ -282,6 +656,8 @@ export function MultiplayerBattleSimulator({
     selectedDefender,
     attackerFleet,
     defenderFleet,
+    attackerUnitOverrides,
+    defenderUnitOverrides,
     currentStep,
     currentRound,
     attackerRolls,
@@ -293,13 +669,14 @@ export function MultiplayerBattleSimulator({
     syncBattle,
   ]);
 
-  const buildFleet = (counts: Record<string, number>): CombatUnit[] => {
+  const buildFleet = (counts: Record<string, number>, overrides: UnitOverrideByKey): CombatUnit[] => {
     const fleet: CombatUnit[] = [];
     Object.entries(counts).forEach(([key, count]) => {
       const unitTemplate = UNIT_TYPES[key];
       if (unitTemplate) {
+        const merged = mergeUnitTemplate(unitTemplate, overrides[key]);
         for (let i = 0; i < count; i++) {
-          fleet.push({ ...unitTemplate, damaged: false });
+          fleet.push({ ...merged, damaged: false });
         }
       }
     });
@@ -307,8 +684,8 @@ export function MultiplayerBattleSimulator({
   };
 
   const startBattle = () => {
-    setAttackerFleet(buildFleet(attackerFleetCounts));
-    setDefenderFleet(buildFleet(defenderFleetCounts));
+    setAttackerFleet(buildFleet(attackerFleetCounts, attackerUnitOverrides));
+    setDefenderFleet(buildFleet(defenderFleetCounts, defenderUnitOverrides));
     setCurrentStep('anti-fighter');
     setCurrentRound(1);
     setAttackerRolls([]);
@@ -317,6 +694,9 @@ export function MultiplayerBattleSimulator({
     setSpaceCannonRolls({ attacker: [], defender: [] });
     setAttackerRetreating(false);
     setDefenderRetreating(false);
+    setManualAfbAttackerValues([]);
+    setManualAfbDefenderValues([]);
+    setManualSpcDefenderValues([]);
     setSyncEnabled(true); // Enable sync when battle starts
   };
 
@@ -327,6 +707,8 @@ export function MultiplayerBattleSimulator({
     setDefenderRolls([]);
     setAttackerFleet([]);
     setDefenderFleet([]);
+    setAttackerUnitOverrides({});
+    setDefenderUnitOverrides({});
     setAfbRolls({ attacker: [], defender: [] });
     setSpaceCannonRolls({ attacker: [], defender: [] });
     setAttackerRetreating(false);
@@ -508,6 +890,8 @@ export function MultiplayerBattleSimulator({
                       playerColor={attacker?.color || '#ec4899'}
                       fleet={attackerFleetCounts}
                       onFleetChange={setAttackerFleetCounts}
+                      unitOverrides={attackerUnitOverrides}
+                      onUnitOverridesChange={setAttackerUnitOverrides}
                       disabled={false}
                     />
                     <FleetBuilder
@@ -516,6 +900,8 @@ export function MultiplayerBattleSimulator({
                       playerColor={defender?.color || '#22d3ee'}
                       fleet={defenderFleetCounts}
                       onFleetChange={setDefenderFleetCounts}
+                      unitOverrides={defenderUnitOverrides}
+                      onUnitOverridesChange={setDefenderUnitOverrides}
                       disabled={false}
                     />
                   </div>
@@ -583,17 +969,45 @@ export function MultiplayerBattleSimulator({
                   </div>
                   {!afbRolls.attacker.length ? (
                     isHost || isMyTurn ? (
-                      <button
-                        onClick={() => {
-                          const rolls = Array.from({ length: totalDice }, () => Math.ceil(Math.random() * 10));
-                          setAfbRolls((prev) => ({ ...prev, attacker: rolls }));
-                          audio.play('dice-roll', { volume: 0.5 });
-                        }}
-                        className="ns-button"
-                        style={{ marginTop: '5px' }}
-                      >
-                        {isMyTurn ? '🎲 Roll AFB Dice' : '🎲 Roll for Attacker'}
-                      </button>
+                      <div>
+                        <button
+                          onClick={() => {
+                            const rolls = rollD10(totalDice);
+                            setAfbRolls((prev) => ({ ...prev, attacker: rolls }));
+                            audio.play('dice-roll', { volume: 0.5 });
+                          }}
+                          className="ns-button"
+                          style={{ marginTop: '5px' }}
+                        >
+                          {isMyTurn ? '🎲 Roll AFB Dice' : '🎲 Roll for Attacker'}
+                        </button>
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                          <div style={{ flex: 1 }}>
+                            <ManualDiceEntry
+                              count={totalDice}
+                              values={manualAfbAttackerValues}
+                              onChange={setManualAfbAttackerValues}
+                              disabled={!isHost && !isMyTurn}
+                              size={30}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="ns-button"
+                            onClick={() => {
+                              if (
+                                manualAfbAttackerValues.length !== totalDice ||
+                                manualAfbAttackerValues.some((v) => v == null)
+                              ) {
+                                return;
+                              }
+                              setAfbRolls((prev) => ({ ...prev, attacker: manualAfbAttackerValues.map((v) => v as number) }));
+                            }}
+                          >
+                            Use
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <div style={{ fontSize: '14px', color: '#b8b8ff' }}>Waiting for attacker to roll...</div>
                     )
@@ -646,18 +1060,48 @@ export function MultiplayerBattleSimulator({
                   </div>
                   {!afbRolls.defender.length ? (
                     isHost || isMyTurn ? (
-                      <button
-                        onClick={() => {
-                          const rolls = Array.from({ length: totalDice }, () => Math.ceil(Math.random() * 10));
-                          setAfbRolls((prev) => ({ ...prev, defender: rolls }));
-                          audio.play('dice-roll', { volume: 0.5 });
-                        }}
-                        className="ns-button"
-                        style={{ marginTop: '5px' }}
-                        disabled={!afbRolls.attacker.length}
-                      >
-                        {isMyTurn ? '🎲 Roll AFB Dice' : '🎲 Roll for Defender'}
-                      </button>
+                      <div>
+                        <button
+                          onClick={() => {
+                            const rolls = rollD10(totalDice);
+                            setAfbRolls((prev) => ({ ...prev, defender: rolls }));
+                            audio.play('dice-roll', { volume: 0.5 });
+                          }}
+                          className="ns-button"
+                          style={{ marginTop: '5px' }}
+                          disabled={!afbRolls.attacker.length}
+                        >
+                          {isMyTurn ? '🎲 Roll AFB Dice' : '🎲 Roll for Defender'}
+                        </button>
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                          <div style={{ flex: 1 }}>
+                            <ManualDiceEntry
+                              count={totalDice}
+                              values={manualAfbDefenderValues}
+                              onChange={setManualAfbDefenderValues}
+                              disabled={!isHost && !isMyTurn}
+                              size={30}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="ns-button"
+                            disabled={!afbRolls.attacker.length}
+                            onClick={() => {
+                              if (!afbRolls.attacker.length) return;
+                              if (
+                                manualAfbDefenderValues.length !== totalDice ||
+                                manualAfbDefenderValues.some((v) => v == null)
+                              ) {
+                                return;
+                              }
+                              setAfbRolls((prev) => ({ ...prev, defender: manualAfbDefenderValues.map((v) => v as number) }));
+                            }}
+                          >
+                            Use
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <div style={{ fontSize: '14px', color: '#b8b8ff' }}>Waiting for defender to roll...</div>
                     )
@@ -774,17 +1218,45 @@ export function MultiplayerBattleSimulator({
                   </div>
                   {!spaceCannonRolls.defender.length ? (
                     isHost || isMyTurn ? (
-                      <button
-                        onClick={() => {
-                          const rolls = Array.from({ length: totalDice }, () => Math.ceil(Math.random() * 10));
-                          setSpaceCannonRolls((prev) => ({ ...prev, defender: rolls }));
-                          audio.play('dice-roll', { volume: 0.5 });
-                        }}
-                        className="ns-button"
-                        style={{ marginTop: '5px' }}
-                      >
-                        {isMyTurn ? '🎲 Roll Space Cannon' : '🎲 Roll for Defender'}
-                      </button>
+                      <div>
+                        <button
+                          onClick={() => {
+                            const rolls = rollD10(totalDice);
+                            setSpaceCannonRolls((prev) => ({ ...prev, defender: rolls }));
+                            audio.play('dice-roll', { volume: 0.5 });
+                          }}
+                          className="ns-button"
+                          style={{ marginTop: '5px' }}
+                        >
+                          {isMyTurn ? '🎲 Roll Space Cannon' : '🎲 Roll for Defender'}
+                        </button>
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+                          <div style={{ flex: 1 }}>
+                            <ManualDiceEntry
+                              count={totalDice}
+                              values={manualSpcDefenderValues}
+                              onChange={setManualSpcDefenderValues}
+                              disabled={!isHost && !isMyTurn}
+                              size={30}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className="ns-button"
+                            onClick={() => {
+                              if (
+                                manualSpcDefenderValues.length !== totalDice ||
+                                manualSpcDefenderValues.some((v) => v == null)
+                              ) {
+                                return;
+                              }
+                              setSpaceCannonRolls((prev) => ({ ...prev, defender: manualSpcDefenderValues.map((v) => v as number) }));
+                            }}
+                          >
+                            Use
+                          </button>
+                        </div>
+                      </div>
                     ) : (
                       <div style={{ fontSize: '14px', color: '#b8b8ff' }}>Waiting for defender to roll...</div>
                     )
@@ -886,6 +1358,7 @@ export function MultiplayerBattleSimulator({
               fleet={attackerFleet}
               currentPlayerId={currentPlayerId}
               isMyTurn={currentPlayerId === selectedAttacker}
+              isHost={isHost}
               onRollDice={setAttackerRolls}
               rolls={attackerRolls}
               disabled={false}
@@ -897,6 +1370,7 @@ export function MultiplayerBattleSimulator({
               fleet={defenderFleet}
               currentPlayerId={currentPlayerId}
               isMyTurn={currentPlayerId === selectedDefender}
+              isHost={isHost}
               onRollDice={setDefenderRolls}
               rolls={defenderRolls}
               disabled={false}
@@ -919,10 +1393,11 @@ export function MultiplayerBattleSimulator({
               playerName={attacker?.name || 'Attacker'}
               playerColor={attacker?.color || '#ff6ec7'}
               fleet={attackerFleet}
-              hitsToAssign={defenderRolls.filter(r => r <= 7).length}
+              hitsToAssign={countCombatHits(defenderRolls, defenderFleet)}
               onAssignCasualties={(updatedFleet) => {
                 setAttackerFleet(updatedFleet);
               }}
+              isUnitEligible={(unit) => unit.attack > 0}
               disabled={!isHost}
             />
 
@@ -931,10 +1406,11 @@ export function MultiplayerBattleSimulator({
               playerName={defender?.name || 'Defender'}
               playerColor={defender?.color || '#b8b8ff'}
               fleet={defenderFleet}
-              hitsToAssign={attackerRolls.filter(r => r <= 7).length}
+              hitsToAssign={countCombatHits(attackerRolls, attackerFleet)}
               onAssignCasualties={(updatedFleet) => {
                 setDefenderFleet(updatedFleet);
               }}
+              isUnitEligible={(unit) => unit.attack > 0}
               disabled={!isHost}
             />
           </div>
@@ -990,19 +1466,6 @@ export function MultiplayerBattleSimulator({
             const defenderAlive = defenderFleet.filter(u => u.attack > 0).length > 0;
             
             if (!attackerAlive || !defenderAlive) {
-              // Play victory/defeat sound (only once per battle end)
-              useEffect(() => {
-                if (currentPlayerId === selectedAttacker && attackerAlive && !defenderAlive) {
-                  audio.play('victory', { volume: 0.8 });
-                } else if (currentPlayerId === selectedDefender && defenderAlive && !attackerAlive) {
-                  audio.play('victory', { volume: 0.8 });
-                } else if (currentPlayerId === selectedAttacker && !attackerAlive) {
-                  audio.play('defeat', { volume: 0.6 });
-                } else if (currentPlayerId === selectedDefender && !defenderAlive) {
-                  audio.play('defeat', { volume: 0.6 });
-                }
-              }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
               return (
                 <div style={{ padding: '20px', background: 'rgba(251, 191, 36, 0.2)', borderRadius: '8px', textAlign: 'center' }}>
                   <div style={{ fontSize: '48px', marginBottom: '16px' }}>🏆</div>

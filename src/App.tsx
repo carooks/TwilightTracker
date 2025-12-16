@@ -204,6 +204,8 @@ function App() {
       currentPlayerIndex: 0,
       currentRound: 1,
       currentPhase: 'Strategy',
+      speakerPlayerId: null,
+      activePlayerId: players[0]?.id ?? null,
       gameStartTime: Date.now(),
       totalPausedTimeMs: 0,
       objectives: [],
@@ -353,6 +355,8 @@ function App() {
       currentPlayerIndex: 0,
       currentRound: 1,
       currentPhase: 'Strategy',
+      speakerPlayerId: null,
+      activePlayerId: players[0]?.id ?? null,
       gameStartTime: Date.now(),
       totalPausedTimeMs: 0,
       objectives: [],
@@ -552,6 +556,7 @@ function App() {
         <>
           <PlayerView
             roomCode={roomCode}
+            roomId={multiplayer.roomId}
             playerId={playerId}
             playerName={playerName}
             room={multiplayer.room}

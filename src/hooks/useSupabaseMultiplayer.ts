@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { supabase } from '../lib/supabase';
+import { getSupabaseClient, supabaseConfigError } from '../lib/supabase';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 
 // UUID v4 generator (fallback for browsers without crypto.randomUUID)
@@ -55,6 +55,37 @@ function generateRoomCode(): string {
   return code;
 }
 
+function ensureSupabaseConfigured(): void {
+  if (supabaseConfigError) {
+    throw new Error(supabaseConfigError);
+  }
+}
+
+async function registerRoomCodeWithBridge(roomCode: string, roomId?: string | null) {
+  const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
+  if (!bridgeUrl) return;
+
+  try {
+    const res = await fetch(`${bridgeUrl}/api/rooms/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomCode,
+        roomId: roomId || undefined,
+        source: 'supabase',
+      }),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      console.warn('[Bridge] Failed to register room code:', res.status, text);
+    }
+  } catch (e) {
+    // Best-effort only; multiplayer should still work even if bridge is down.
+    console.warn('[Bridge] Could not register room code:', e);
+  }
+}
+
 export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
   const [isConnected, setIsConnected] = useState(false);
   const [room, setRoom] = useState<MultiplayerRoom | null>(null);
@@ -66,6 +97,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
   const createRoom = useCallback(async (hostName: string) => {
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       const roomCode = generateRoomCode();
       
       // Create room in database
@@ -98,6 +131,9 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
       if (playerError) throw playerError;
 
+      // Best-effort: register the room code with the hardware bridge so controllers can discover/join it.
+      await registerRoomCodeWithBridge(roomCode, roomData.id);
+
       setPlayerId(hostPlayerId);
       setRoomId(roomData.id);
       roomCodeRef.current = roomCode;
@@ -114,6 +150,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
   const joinRoom = useCallback(async (roomCode: string, playerName: string) => {
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       // Find room by code
       const { data: roomData, error: roomError } = await supabase
         .from('rooms')
@@ -170,6 +208,9 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
       setRoomId(roomData.id);
       roomCodeRef.current = roomCode;
 
+      // Best-effort: refresh registration so controllers can still see the room after restarts.
+      await registerRoomCodeWithBridge(roomCode, roomData.id);
+
       // Subscribe to room updates
       await subscribeToRoom(roomData.id, roomCode);
 
@@ -181,6 +222,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
   }, []);
 
   const subscribeToRoom = useCallback(async (roomDbId: string, roomCode: string) => {
+    ensureSupabaseConfigured();
+    const supabase = getSupabaseClient();
     // Unsubscribe from previous channel if exists
     if (channelRef.current) {
       await supabase.removeChannel(channelRef.current);
@@ -244,6 +287,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
   const loadRoomData = useCallback(async (roomDbId: string, roomCode: string) => {
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       console.log('Loading room data for:', roomDbId);
       // Load room info
       const { data: roomData } = await supabase
@@ -271,7 +316,7 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
       console.log('Players data:', playersData);
 
-      const players: MultiplayerPlayer[] = playersData.map(p => ({
+      const players: MultiplayerPlayer[] = playersData.map((p: any) => ({
         id: p.id,
         name: p.name,
         faction: p.faction || '',
@@ -320,6 +365,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     }
 
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       console.log('Attempting to update player in database...');
       const { data, error } = await supabase
         .from('players')
@@ -355,6 +402,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     }
 
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       // If forceReady is specified, use that value. Otherwise, fetch current state and toggle.
       let newReadyState: boolean;
       
@@ -406,6 +455,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     if (!roomId) return;
 
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       await supabase
         .from('rooms')
         .update({ status: 'in-progress' })
@@ -419,6 +470,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     if (!roomId) return;
 
     try {
+      ensureSupabaseConfigured();
+      const supabase = getSupabaseClient();
       // Upsert game state
       await supabase
         .from('game_states')
@@ -450,7 +503,14 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
   const disconnect = useCallback(() => {
     if (channelRef.current) {
-      supabase.removeChannel(channelRef.current);
+      if (!supabaseConfigError) {
+        try {
+          const supabase = getSupabaseClient();
+          supabase.removeChannel(channelRef.current);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
       channelRef.current = null;
     }
     setIsConnected(false);

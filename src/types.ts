@@ -134,6 +134,10 @@ export interface GameState {
   currentPlayerIndex: number;
   currentRound: number;
   currentPhase: Phase; // Current game phase
+  // Table roles (can change mid-round, e.g. Politics)
+  speakerPlayerId?: string | null;
+  // Convenience field used by PlayerView; derived from currentPhase/turnOrder/currentPlayerIndex
+  activePlayerId?: string | null;
   gameStartTime: number; // Timestamp when game started
   totalPausedTimeMs: number; // Time paused (if we add pause functionality)
   objectives: Objective[];
