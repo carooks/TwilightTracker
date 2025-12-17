@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabaseBrowser as supabase } from '../lib/supabaseBrowser';
 import { CombatUnit, CombatStep } from '../types';
 import { RealtimeChannel } from '@supabase/supabase-js';
 

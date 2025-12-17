@@ -3,7 +3,7 @@ import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 import cors from 'cors';
-import { createClient as createSupabaseClient } from '@supabase/supabase-js';
+import { getSupabaseAdminClient, getSupabaseAdminConfigError } from './lib/supabaseAdmin.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -67,19 +67,10 @@ const registeredRooms = new Map();
 // Configure via Railway env vars:
 // - SUPABASE_URL=https://<project>.supabase.co
 // - SUPABASE_SERVICE_ROLE_KEY=<service_role_jwt>
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
-const SUPABASE_SERVICE_ROLE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_SERVICE_ROLE ||
-  process.env.SUPABASE_SECRET_KEY ||
-  process.env.SUPABASE_KEY ||
-  '';
-
-const supabaseAdmin = (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY)
-  ? createSupabaseClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    })
-  : null;
+const supabaseAdminStartupConfigError = getSupabaseAdminConfigError();
+if (supabaseAdminStartupConfigError) {
+  console.warn(`[SUPABASE ADMIN] Disabled: ${supabaseAdminStartupConfigError}`);
+}
 
 // Generate a simple 6-character room code
 function generateRoomCode() {
@@ -284,11 +275,14 @@ app.post('/api/rooms/register', (req, res) => {
 // ============================================================================
 
 function ensureSupabaseAdmin(res) {
+  const supabaseAdmin = getSupabaseAdminClient();
   if (!supabaseAdmin) {
+    const configError = getSupabaseAdminConfigError();
     res.status(501).json({
       success: false,
       error: 'Supabase admin not configured on server',
-      hint: 'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Railway to allow room action endpoints to modify Supabase rooms.'
+      hint: 'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Railway to allow room action endpoints to modify Supabase rooms.',
+      configError: configError || undefined,
     });
     return null;
   }
@@ -748,6 +742,40 @@ const hardwareClients = new Set();
 // Health check
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: Date.now() });
+});
+
+// Diagnostics: verify server-side Supabase admin configuration (safe: no secrets).
+// Useful for debugging Railway env var wiring and ensuring you're hitting the latest deployment.
+app.get('/api/diagnostics/supabase-admin', (req, res) => {
+  const configError = getSupabaseAdminConfigError();
+  const hasUrl = Boolean((process.env.SUPABASE_URL || '').trim());
+  const hasServiceRoleKey = Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim());
+  const clientReady = Boolean(getSupabaseAdminClient());
+
+  // Do not return raw secrets; URL is not secret but we still avoid returning full value.
+  let urlHost = null;
+  try {
+    const raw = (process.env.SUPABASE_URL || '').trim();
+    if (raw) urlHost = new URL(raw).host;
+  } catch {
+    urlHost = null;
+  }
+
+  res.json({
+    ok: clientReady,
+    configError: configError || null,
+    hasUrl,
+    hasServiceRoleKey,
+    urlHost,
+    nodeEnv: process.env.NODE_ENV || null,
+    serverTime: new Date().toISOString(),
+    railway: {
+      serviceId: process.env.RAILWAY_SERVICE_ID || null,
+      environmentId: process.env.RAILWAY_ENVIRONMENT_ID || null,
+      deploymentId: process.env.RAILWAY_DEPLOYMENT_ID || null,
+      gitCommitSha: process.env.RAILWAY_GIT_COMMIT_SHA || null,
+    },
+  });
 });
 
 // Register controller bindings (called by host UI)

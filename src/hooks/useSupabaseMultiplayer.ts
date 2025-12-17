@@ -1,6 +1,10 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { getSupabaseClient, supabaseConfigError } from '../lib/supabase';
+import { getSupabaseBrowserClient, supabaseBrowserConfigError } from '../lib/supabaseBrowser';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+
+// Local aliases to keep the hook code readable while enforcing the browser-only boundary.
+const getSupabaseClient = getSupabaseBrowserClient;
+const supabaseConfigError = supabaseBrowserConfigError;
 
 // UUID v4 generator (fallback for browsers without crypto.randomUUID)
 function generateUUID(): string {
@@ -98,7 +102,7 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
   const createRoom = useCallback(async (hostName: string) => {
     try {
       ensureSupabaseConfigured();
-      const supabase = getSupabaseClient();
+      const supabase = getSupabaseBrowserClient();
       const roomCode = generateRoomCode();
       
       // Create room in database
@@ -503,13 +507,11 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
   const disconnect = useCallback(() => {
     if (channelRef.current) {
-      if (!supabaseConfigError) {
-        try {
-          const supabase = getSupabaseClient();
-          supabase.removeChannel(channelRef.current);
-        } catch {
-          // Ignore cleanup errors
-        }
+      try {
+        const supabase = getSupabaseClient();
+        supabase.removeChannel(channelRef.current);
+      } catch {
+        // Ignore cleanup errors
       }
       channelRef.current = null;
     }
