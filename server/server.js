@@ -38,6 +38,14 @@ app.use((req, res, next) => {
 
 const PORT = process.env.PORT || 3001;
 
+// Express 4 does not automatically catch rejected promises from async route handlers.
+// Wrap async handlers to avoid unhandled promise rejections that can crash the process.
+function asyncRoute(handler) {
+  return (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+}
+
 // Root endpoint for Railway to detect the service
 app.get('/', (req, res) => {
   res.json({ 
@@ -409,6 +417,13 @@ function resolveActivePlayerId(state) {
   return state.players?.[state.currentPlayerIndex]?.id;
 }
 
+function findPlayerByIdOrName(state, playerIdOrName) {
+  if (!state || !Array.isArray(state.players)) return null;
+  const raw = String(playerIdOrName || '').trim();
+  if (!raw) return null;
+  return state.players.find((p) => p?.id === raw) || state.players.find((p) => p?.name === raw) || null;
+}
+
 function advanceToNextPlayerIndex(state) {
   // Action phase: respect turn order and skip passed players
   if (state.currentPhase === 'Action' && Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
@@ -443,7 +458,7 @@ function broadcastGameState(roomCode, gameState) {
 }
 
 // Set speaker (playerId)
-app.post('/api/rooms/:roomCode/speaker/set', async (req, res) => {
+app.post('/api/rooms/:roomCode/speaker/set', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
 
@@ -455,12 +470,16 @@ app.post('/api/rooms/:roomCode/speaker/set', async (req, res) => {
     return res.status(400).json({ success: false, error: 'playerId must be provided' });
   }
 
-  const exists = state.players.some((p) => p.id === playerId);
-  if (!exists) {
-    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  const player = findPlayerByIdOrName(state, playerId);
+  if (!player) {
+    return res.status(400).json({
+      success: false,
+      error: 'playerId not found in game state',
+      hint: 'Use the player UUID. (For debugging, this endpoint also accepts an exact player name if it matches a player in the game state.)'
+    });
   }
 
-  state.speakerPlayerId = playerId;
+  state.speakerPlayerId = player.id;
 
   if (ctx.kind === 'legacy') {
     broadcastGameState(ctx.room.code, state);
@@ -470,10 +489,10 @@ app.post('/api/rooms/:roomCode/speaker/set', async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
-});
+}));
 
 // Unset speaker
-app.post('/api/rooms/:roomCode/speaker/unset', async (req, res) => {
+app.post('/api/rooms/:roomCode/speaker/unset', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
 
@@ -490,10 +509,10 @@ app.post('/api/rooms/:roomCode/speaker/unset', async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
-});
+}));
 
 // Set strategy (playerId + strategyId)
-app.post('/api/rooms/:roomCode/strategy/set', async (req, res) => {
+app.post('/api/rooms/:roomCode/strategy/set', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
 
@@ -513,7 +532,7 @@ app.post('/api/rooms/:roomCode/strategy/set', async (req, res) => {
     return res.status(400).json({ success: false, error: 'strategyId or strategyCard must be provided' });
   }
 
-  const player = state.players.find((p) => p.id === playerId);
+  const player = findPlayerByIdOrName(state, playerId);
   if (!player) {
     return res.status(400).json({ success: false, error: 'playerId not found in game state' });
   }
@@ -528,10 +547,10 @@ app.post('/api/rooms/:roomCode/strategy/set', async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
-});
+}));
 
 // Unset strategy (playerId)
-app.post('/api/rooms/:roomCode/strategy/unset', async (req, res) => {
+app.post('/api/rooms/:roomCode/strategy/unset', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
 
@@ -543,7 +562,7 @@ app.post('/api/rooms/:roomCode/strategy/unset', async (req, res) => {
     return res.status(400).json({ success: false, error: 'playerId must be provided' });
   }
 
-  const player = state.players.find((p) => p.id === playerId);
+  const player = findPlayerByIdOrName(state, playerId);
   if (!player) {
     return res.status(400).json({ success: false, error: 'playerId not found in game state' });
   }
@@ -558,10 +577,10 @@ app.post('/api/rooms/:roomCode/strategy/unset', async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
-});
+}));
 
 // End turn (playerId must be active player)
-app.post('/api/rooms/:roomCode/turn/end', async (req, res) => {
+app.post('/api/rooms/:roomCode/turn/end', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
 
@@ -573,11 +592,16 @@ app.post('/api/rooms/:roomCode/turn/end', async (req, res) => {
     return res.status(400).json({ success: false, error: 'playerId must be provided' });
   }
 
+  const player = findPlayerByIdOrName(state, playerId);
+  if (!player) {
+    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  }
+
   const activePlayerId = resolveActivePlayerId(state);
   if (!activePlayerId) {
     return res.status(400).json({ success: false, error: 'Unable to resolve active player' });
   }
-  if (playerId !== activePlayerId) {
+  if (player.id !== activePlayerId) {
     return res.status(400).json({ success: false, error: 'Only the active player can end the turn' });
   }
 
@@ -593,10 +617,10 @@ app.post('/api/rooms/:roomCode/turn/end', async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
-});
+}));
 
 // Pass (playerId must be active player)
-app.post('/api/rooms/:roomCode/pass', async (req, res) => {
+app.post('/api/rooms/:roomCode/pass', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
 
@@ -608,17 +632,17 @@ app.post('/api/rooms/:roomCode/pass', async (req, res) => {
     return res.status(400).json({ success: false, error: 'playerId must be provided' });
   }
 
+  const player = findPlayerByIdOrName(state, playerId);
+  if (!player) {
+    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
+  }
+
   const activePlayerId = resolveActivePlayerId(state);
   if (!activePlayerId) {
     return res.status(400).json({ success: false, error: 'Unable to resolve active player' });
   }
-  if (playerId !== activePlayerId) {
+  if (player.id !== activePlayerId) {
     return res.status(400).json({ success: false, error: 'Only the active player can pass' });
-  }
-
-  const player = state.players.find((p) => p.id === playerId);
-  if (!player) {
-    return res.status(400).json({ success: false, error: 'playerId not found in game state' });
   }
 
   player.hasPassed = true;
@@ -634,6 +658,17 @@ app.post('/api/rooms/:roomCode/pass', async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
+}));
+
+// Global error handler (must be registered after routes)
+app.use((err, req, res, next) => {
+  console.error('[HTTP ERROR]', err);
+  if (res.headersSent) return next(err);
+  return res.status(500).json({
+    success: false,
+    error: 'Internal server error',
+    requestId: req.headers['x-request-id'] || undefined,
+  });
 });
 
 // WebSocket server (multiplayer) - mounted on /ws path
