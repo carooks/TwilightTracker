@@ -35,6 +35,7 @@ interface GameTrackerProps {
   gameState: GameState;
   onUpdateGameState: (updates: Partial<GameState>) => void;
   onNewGame: () => void;
+  roomCode?: string;
   toast: {
     success: (message: string, duration?: number) => string;
     error: (message: string, duration?: number) => string;
@@ -55,6 +56,7 @@ export function GameTracker({
   gameState,
   onUpdateGameState,
   onNewGame,
+  roomCode,
   toast,
 }: GameTrackerProps) {
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
@@ -470,8 +472,10 @@ export function GameTracker({
       [controllerId]: playerBindings,
     });
 
+    saveToHistory(`Controller bound (${controllerId})`);
+
     toast.success(`Controller ${controllerId} bound to players`);
-  }, [toast, controllerBindings, controllerBindingsHook]);
+  }, [toast, controllerBindings, controllerBindingsHook, saveToHistory]);
 
   // Use hardware bridge hook
   const { isConnected: hardwareConnected } = useHardwareBridge({
@@ -1046,7 +1050,45 @@ export function GameTracker({
             onExportBindings={controllerBindingsHook.exportBindings}
             onImportBindings={controllerBindingsHook.importBindings}
             onClearBindings={controllerBindingsHook.clearBindings}
+            roomCode={roomCode}
+            activePlayerId={getCurrentPlayer()?.id}
           />
+
+          {/* Action Log */}
+          <div
+            className="ns-panel"
+            style={{ marginBottom: '16px' }}
+          >
+            <h3 style={{ marginTop: 0, marginBottom: '10px' }}>Action Log</h3>
+            {history.length === 0 ? (
+              <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.9rem' }}>
+                No actions yet.
+              </div>
+            ) : (
+              <div style={{ maxHeight: '220px', overflow: 'auto' }}>
+                {history
+                  .slice()
+                  .reverse()
+                  .map((item, idx) => (
+                    <div
+                      key={`${item.timestamp}-${idx}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        padding: '6px 0',
+                        borderBottom: '1px solid var(--ns-border-subtle)',
+                      }}
+                    >
+                      <div style={{ color: 'var(--ns-text-main)' }}>{item.action}</div>
+                      <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>
+                        {new Date(item.timestamp).toLocaleTimeString()}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
 
           {/* Quick Stats Dashboard */}
           <QuickStats gameState={gameState} />

@@ -23,16 +23,68 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json());
 
-// Minimal request logging (helps in Railway where missing routes otherwise show no logs)
+// Lightweight in-memory metrics (no persistence; resets on deploy)
+const metrics = {
+  startedAtMs: Date.now(),
+  requestsTotal: 0,
+  responsesTotal: 0,
+  errors5xxTotal: 0,
+  responsesByStatus: {},
+  routes: {},
+  latencyMsRecent: [], // sliding window
+  latencyMsTotal: 0,
+  latencyMsMax: 0,
+};
+
+function normalizePathForMetrics(pathname) {
+  const path = String(pathname || '');
+  return path
+    // UUIDs
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ':id')
+    // Common room code shape
+    .replace(/\/api\/rooms\/[A-Z0-9]{6}(?=\/|$)/g, '/api/rooms/:roomCode')
+    // Numeric segments
+    .replace(/\/(\d+)(?=\/|$)/g, '/:n');
+}
+
+function recordMetricCount(obj, key, inc = 1) {
+  obj[key] = (obj[key] || 0) + inc;
+}
+
+function percentile(values, p) {
+  if (!Array.isArray(values) || values.length === 0) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx] || 0;
+}
+
+// Minimal request logging + metrics (helps in Railway where missing routes otherwise show no logs)
 app.use((req, res, next) => {
   const start = Date.now();
+  metrics.requestsTotal += 1;
+
   res.on('finish', () => {
+    const ms = Date.now() - start;
+    metrics.responsesTotal += 1;
+    metrics.latencyMsTotal += ms;
+    metrics.latencyMsMax = Math.max(metrics.latencyMsMax, ms);
+
+    metrics.latencyMsRecent.push(ms);
+    if (metrics.latencyMsRecent.length > 200) metrics.latencyMsRecent.shift();
+
+    const status = res.statusCode;
+    recordMetricCount(metrics.responsesByStatus, String(status), 1);
+    if (status >= 500) metrics.errors5xxTotal += 1;
+
+    const routeKey = `${req.method} ${normalizePathForMetrics(req.path)}`;
+    recordMetricCount(metrics.routes, routeKey, 1);
+
     // Only log non-2xx by default to avoid noisy logs
-    if (res.statusCode >= 300) {
-      const ms = Date.now() - start;
-      console.log(`[HTTP] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${ms}ms)`);
+    if (status >= 300) {
+      console.log(`[HTTP] ${req.method} ${req.originalUrl} -> ${status} (${ms}ms)`);
     }
   });
+
   next();
 });
 
@@ -942,6 +994,38 @@ function requireDiagnosticsAuth(req, res) {
 
   return true;
 }
+
+// Metrics: lightweight server telemetry (token-guarded in production)
+app.get('/api/metrics', (req, res) => {
+  if (!requireDiagnosticsAuth(req, res)) return;
+
+  const now = Date.now();
+  const uptimeSeconds = Math.max(0, Math.floor((now - metrics.startedAtMs) / 1000));
+  const avgLatencyMs = metrics.responsesTotal > 0 ? metrics.latencyMsTotal / metrics.responsesTotal : 0;
+
+  res.json({
+    ok: true,
+    serverTime: new Date().toISOString(),
+    nodeEnv: process.env.NODE_ENV || null,
+    railway: {
+      deploymentId: process.env.RAILWAY_DEPLOYMENT_ID || null,
+      gitCommitSha: process.env.RAILWAY_GIT_COMMIT_SHA || null,
+    },
+    uptimeSeconds,
+    requestsTotal: metrics.requestsTotal,
+    responsesTotal: metrics.responsesTotal,
+    errors5xxTotal: metrics.errors5xxTotal,
+    responsesByStatus: metrics.responsesByStatus,
+    latencyMs: {
+      avg: avgLatencyMs,
+      max: metrics.latencyMsMax,
+      p50: percentile(metrics.latencyMsRecent, 50),
+      p95: percentile(metrics.latencyMsRecent, 95),
+      recentWindowSize: metrics.latencyMsRecent.length,
+    },
+    routes: metrics.routes,
+  });
+});
 
 async function getRoomDebugContext(roomCode, res) {
   const code = String(roomCode || '').toUpperCase();

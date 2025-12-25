@@ -12,6 +12,8 @@ interface HardwareControllerPanelProps {
   onExportBindings?: () => void;
   onImportBindings?: (file: File) => Promise<void>;
   onClearBindings?: () => void;
+  roomCode?: string;
+  activePlayerId?: string;
 }
 
 export function HardwareControllerPanel({
@@ -24,11 +26,15 @@ export function HardwareControllerPanel({
   onExportBindings,
   onImportBindings,
   onClearBindings,
+  roomCode,
+  activePlayerId,
 }: HardwareControllerPanelProps) {
   const [showBindingModal, setShowBindingModal] = useState(false);
   const [newControllerId, setNewControllerId] = useState('');
   const [slot0Player, setSlot0Player] = useState('');
   const [slot1Player, setSlot1Player] = useState('');
+  const [initStateStatus, setInitStateStatus] = useState<string | null>(null);
+  const [initStateBusy, setInitStateBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleImportClick = () => {
@@ -95,6 +101,51 @@ export function HardwareControllerPanel({
     }
   };
 
+  const handleInitServerState = async () => {
+    if (!roomCode) return;
+
+    const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
+    setInitStateBusy(true);
+    setInitStateStatus(null);
+
+    try {
+      const response = await fetch(`${bridgeUrl}/api/rooms/${encodeURIComponent(roomCode)}/state/init`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const msg = (data && (data.error || data.message)) || `HTTP ${response.status}`;
+        setInitStateStatus(`❌ Init failed: ${msg}`);
+        return;
+      }
+
+      if (data?.initialized) {
+        setInitStateStatus('✅ Server state initialized');
+      } else {
+        setInitStateStatus('ℹ️ Server state already exists');
+      }
+    } catch (error) {
+      setInitStateStatus(`❌ Init failed: ${(error as Error).message}`);
+    } finally {
+      setInitStateBusy(false);
+    }
+  };
+
+  const handleCopyPlayerIds = async () => {
+    const text = players
+      .map((p) => `${p.name}\t${p.id}`)
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      alert('✅ Player IDs copied');
+    } catch {
+      alert('❌ Failed to copy to clipboard');
+    }
+  };
+
   return (
     <div style={{
       backgroundColor: '#1a1f2e',
@@ -147,6 +198,95 @@ export function HardwareControllerPanel({
 
       {hardwareEnabled && (
         <>
+          <div style={{
+            backgroundColor: '#0f1419',
+            border: '1px solid #374151',
+            borderRadius: '6px',
+            padding: '12px',
+            marginBottom: '12px',
+          }}>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              marginBottom: '10px',
+            }}>
+              <div style={{ color: '#fbbf24', fontWeight: '600', fontSize: '14px' }}>
+                Player IDs {roomCode ? `(Room ${roomCode})` : ''}
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  onClick={handleCopyPlayerIds}
+                  style={{
+                    backgroundColor: '#334155',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '6px',
+                    padding: '6px 10px',
+                    fontSize: '12px',
+                    cursor: 'pointer',
+                  }}
+                  title="Copy name + UUID list"
+                >
+                  📋 Copy IDs
+                </button>
+                {roomCode && (
+                  <button
+                    onClick={handleInitServerState}
+                    disabled={initStateBusy}
+                    style={{
+                      backgroundColor: initStateBusy ? '#475569' : '#10b981',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '6px',
+                      padding: '6px 10px',
+                      fontSize: '12px',
+                      cursor: initStateBusy ? 'not-allowed' : 'pointer',
+                      fontWeight: '600',
+                    }}
+                    title="POST /api/rooms/:roomCode/state/init"
+                  >
+                    {initStateBusy ? '⏳ Initializing…' : '🧩 Init Server State'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: '6px' }}>
+              {players.map((p) => {
+                const isActive = !!activePlayerId && p.id === activePlayerId;
+                return (
+                  <div
+                    key={p.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '6px 8px',
+                      borderRadius: '6px',
+                      backgroundColor: isActive ? 'rgba(16, 185, 129, 0.12)' : 'transparent',
+                      border: isActive ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid transparent',
+                    }}
+                  >
+                    <div style={{ color: p.color || '#e2e8f0', fontSize: '13px', fontWeight: 600 }}>
+                      {p.name}{isActive ? ' (ACTIVE)' : ''}
+                    </div>
+                    <div style={{ color: '#94a3b8', fontSize: '12px', fontFamily: 'monospace' }}>
+                      {p.id}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {initStateStatus && (
+              <div style={{ marginTop: '10px', color: '#cbd5e1', fontSize: '12px' }}>
+                {initStateStatus}
+              </div>
+            )}
+          </div>
+
           <div style={{
             display: 'grid',
             gap: '8px',

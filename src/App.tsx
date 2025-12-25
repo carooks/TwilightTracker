@@ -583,6 +583,7 @@ function App() {
               gameState={gameState}
               onUpdateGameState={handleUpdateGameState}
               onNewGame={handleNewGame}
+              roomCode={roomCode}
               toast={toast}
             />
             <AudioControls />
