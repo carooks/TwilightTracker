@@ -388,6 +388,32 @@ async function getRoomActionContext(req, res) {
   return { kind: 'supabase', roomCode, roomId, state, sb };
 }
 
+function createMinimalGameStateFromPlayers(players) {
+  const normalizedPlayers = Array.isArray(players)
+    ? players
+        .map((p) => ({
+          id: p?.id ?? null,
+          name: p?.name ?? null,
+          faction: p?.faction ?? '',
+          color: p?.color ?? '',
+          isReady: typeof p?.isReady === 'boolean' ? p.isReady : Boolean(p?.is_ready),
+          isHost: typeof p?.isHost === 'boolean' ? p.isHost : Boolean(p?.is_host),
+          hasPassed: Boolean(p?.hasPassed),
+        }))
+        .filter((p) => typeof p.id === 'string' && p.id)
+    : [];
+
+  return {
+    players: normalizedPlayers,
+    currentPhase: 'Lobby',
+    currentPlayerIndex: 0,
+    speakerPlayerId: null,
+    activePlayerId: normalizedPlayers.length > 0 ? normalizedPlayers[0].id : null,
+    currentTurnStartTime: null,
+    turnOrder: [],
+  };
+}
+
 function getRoomFromRequest(req, res) {
   const roomCode = req.params.roomCode.toUpperCase();
   const room = rooms.get(roomCode);
@@ -456,6 +482,54 @@ function broadcastGameState(roomCode, gameState) {
     gameState,
   });
 }
+
+// Initialize game state for a room if missing (idempotent; does NOT overwrite an existing state).
+// Useful to prevent "Game state not initialized" errors and to allow controller actions like speaker selection.
+app.post('/api/rooms/:roomCode/state/init', asyncRoute(async (req, res) => {
+  const roomCode = req.params.roomCode.toUpperCase();
+
+  const legacyRoom = rooms.get(roomCode);
+  if (legacyRoom) {
+    if (legacyRoom.gameState && typeof legacyRoom.gameState === 'object') {
+      return res.json({ success: true, kind: 'legacy', roomCode, initialized: false });
+    }
+    legacyRoom.gameState = createMinimalGameStateFromPlayers(legacyRoom.players || []);
+    broadcastGameState(legacyRoom.code, legacyRoom.gameState);
+    return res.json({ success: true, kind: 'legacy', roomCode, initialized: true });
+  }
+
+  const sb = ensureSupabaseAdmin(res);
+  if (!sb) return;
+
+  const roomId = await resolveSupabaseRoomIdByCode(roomCode, sb);
+  if (!roomId) {
+    return res.status(404).json({ success: false, error: 'Room not found' });
+  }
+
+  // If there is already a state row, do nothing.
+  const existing = await loadSupabaseGameState(roomId, sb);
+  if (existing.state && typeof existing.state === 'object') {
+    return res.json({ success: true, kind: 'supabase', roomCode, roomId, initialized: false });
+  }
+
+  // Seed minimal state from the Supabase players table.
+  const { data: playersRows, error: playersError } = await sb
+    .from('players')
+    .select('id,name,faction,color,is_ready,is_host')
+    .eq('room_id', roomId);
+
+  if (playersError) {
+    return res.status(500).json({ success: false, error: playersError.message || 'Failed to load players for state init' });
+  }
+
+  const state = createMinimalGameStateFromPlayers(playersRows || []);
+  const saved = await saveSupabaseGameState(roomId, state, sb);
+  if (!saved.ok) {
+    return res.status(500).json({ success: false, error: saved.error || 'Failed to initialize game state' });
+  }
+
+  return res.json({ success: true, kind: 'supabase', roomCode, roomId, initialized: true });
+}));
 
 // List players for a room (used by controllers/scripts to resolve player UUIDs).
 // Returns a safe summary of players from the current game state.
