@@ -457,6 +457,38 @@ function broadcastGameState(roomCode, gameState) {
   });
 }
 
+// List players for a room (used by controllers/scripts to resolve player UUIDs).
+// Returns a safe summary of players from the current game state.
+app.get('/api/rooms/:roomCode/players', asyncRoute(async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
+
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
+  if (!state) return;
+
+  const players = Array.isArray(state.players)
+    ? state.players.map((p) => ({
+        id: p?.id ?? null,
+        name: p?.name ?? null,
+        faction: p?.faction ?? null,
+        color: p?.color ?? null,
+        isReady: typeof p?.isReady === 'boolean' ? p.isReady : (typeof p?.is_ready === 'boolean' ? p.is_ready : null),
+        isHost: typeof p?.isHost === 'boolean' ? p.isHost : (typeof p?.is_host === 'boolean' ? p.is_host : null),
+        hasPassed: Boolean(p?.hasPassed),
+        strategyCard: typeof p?.strategyCard === 'string' ? p.strategyCard : null,
+      }))
+    : [];
+
+  return res.json({
+    success: true,
+    roomCode: ctx.roomCode,
+    kind: ctx.kind,
+    players,
+    activePlayerId: resolveActivePlayerId(state) || null,
+    speakerPlayerId: state?.speakerPlayerId ?? null,
+  });
+}));
+
 // Set speaker (playerId)
 app.post('/api/rooms/:roomCode/speaker/set', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
