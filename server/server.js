@@ -164,51 +164,127 @@ app.post('/api/rooms/create', (req, res) => {
 });
 
 // Join a room
-app.post('/api/rooms/join', (req, res) => {
-  const { roomCode, playerName } = req.body;
-  
-  const room = rooms.get(roomCode.toUpperCase());
-  
-  if (!room) {
-    return res.status(404).json({ error: 'Room not found' });
+app.post('/api/rooms/join', asyncRoute(async (req, res) => {
+  const { roomCode, playerName } = req.body || {};
+
+  const code = String(roomCode || '').trim().toUpperCase();
+  const name = String(playerName || '').trim();
+
+  if (!code || code.length !== 6) {
+    return res.status(400).json({ error: 'roomCode must be a 6-character code' });
   }
-  
-  // Check if player already exists
-  const existingPlayer = room.players.find(p => p.name === playerName);
-  if (existingPlayer) {
-    return res.json({ 
-      success: true, 
-      playerId: existingPlayer.id,
-      roomId: room.id 
+  if (!name) {
+    return res.status(400).json({ error: 'playerName must be provided' });
+  }
+
+  const legacyRoom = rooms.get(code);
+  if (legacyRoom) {
+    // Check if player already exists
+    const existingPlayer = legacyRoom.players.find((p) => p.name === name);
+    if (existingPlayer) {
+      return res.json({
+        success: true,
+        kind: 'legacy',
+        playerId: existingPlayer.id,
+        roomId: legacyRoom.id,
+      });
+    }
+
+    const playerId = uuidv4();
+    const player = {
+      id: playerId,
+      name,
+      faction: null,
+      isReady: false,
+      joinedAt: Date.now(),
+    };
+
+    legacyRoom.players.push(player);
+    console.log(`[PLAYER JOINED] ${name} joined room ${code}`);
+
+    // Broadcast update to all connections in this room
+    broadcastToRoom(code, {
+      type: 'PLAYER_JOINED',
+      player,
+      players: legacyRoom.players,
     });
+
+    return res.json({ success: true, kind: 'legacy', playerId, roomId: legacyRoom.id });
   }
-  
-  const playerId = uuidv4();
-  const player = {
-    id: playerId,
-    name: playerName,
-    faction: null,
-    isReady: false,
-    joinedAt: Date.now(),
-  };
-  
-  room.players.push(player);
-  
-  console.log(`[PLAYER JOINED] ${playerName} joined room ${roomCode}`);
-  
-  // Broadcast update to all connections in this room
-  broadcastToRoom(roomCode, {
-    type: 'PLAYER_JOINED',
-    player,
-    players: room.players,
+
+  // If this isn't a legacy room, try joining a Supabase room (requires admin config).
+  const sb = getSupabaseAdminClient();
+  if (!sb) {
+    const hint = 'This server can only join legacy in-memory rooms unless SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set.';
+    return res.status(404).json({ error: 'Room not found', roomCode: code, hint });
+  }
+
+  const { data: roomRow, error: roomErr } = await sb
+    .from('rooms')
+    .select('id,code,max_players')
+    .eq('code', code)
+    .single();
+
+  if (roomErr || !roomRow?.id) {
+    return res.status(404).json({ error: 'Room not found', roomCode: code, kind: 'supabase' });
+  }
+
+  const roomId = roomRow.id;
+
+  const { data: existingPlayers, error: playersErr } = await sb
+    .from('players')
+    .select('id,name,is_host,faction')
+    .eq('room_id', roomId);
+
+  if (playersErr) {
+    return res.status(500).json({ error: playersErr.message || 'Failed to list room players', kind: 'supabase' });
+  }
+
+  const existingPlayer = (existingPlayers || []).find((p) => p?.name === name);
+  if (existingPlayer?.id) {
+    return res.json({ success: true, kind: 'supabase', playerId: existingPlayer.id, roomId });
+  }
+
+  const maxPlayers = typeof roomRow.max_players === 'number' ? roomRow.max_players : 8;
+  const actualPlayers = (existingPlayers || []).filter((p) => !p?.is_host || p?.faction);
+  if (actualPlayers.length >= maxPlayers) {
+    return res.status(400).json({ error: 'Room is full', kind: 'supabase', roomId });
+  }
+
+  const newPlayerId = uuidv4();
+  const { error: insertErr } = await sb
+    .from('players')
+    .insert({
+      id: newPlayerId,
+      room_id: roomId,
+      name,
+      is_host: false,
+      is_ready: false,
+      faction: '',
+      color: '',
+    });
+
+  if (insertErr) {
+    return res.status(500).json({ error: insertErr.message || 'Failed to join room', kind: 'supabase', roomId });
+  }
+
+  // Keep registry warm for discovery endpoints.
+  const now = Date.now();
+  const prev = registeredRooms.get(code);
+  registeredRooms.set(code, {
+    code,
+    source: prev?.source || 'supabase',
+    roomId,
+    registeredAt: prev?.registeredAt ?? now,
+    lastSeenAt: now,
   });
-  
-  res.json({ success: true, playerId, roomId: room.id });
-});
+
+  return res.json({ success: true, kind: 'supabase', playerId: newPlayerId, roomId });
+}));
 
 // Get room info
-app.get('/api/rooms/:roomCode', (req, res) => {
-  const roomCode = req.params.roomCode.toUpperCase();
+app.get('/api/rooms/:roomCode', asyncRoute(async (req, res) => {
+  const roomCode = String(req.params.roomCode || '').toUpperCase();
   const room = rooms.get(roomCode);
 
   if (room) {
@@ -216,6 +292,7 @@ app.get('/api/rooms/:roomCode', (req, res) => {
       code: room.code,
       players: room.players,
       gameState: room.gameState,
+      source: 'legacy',
     });
   }
 
@@ -233,13 +310,44 @@ app.get('/api/rooms/:roomCode', (req, res) => {
     });
   }
 
+  // Final fallback: if Supabase admin is configured, resolve the room directly from DB.
+  const sb = getSupabaseAdminClient();
+  if (sb) {
+    const { data, error } = await sb
+      .from('rooms')
+      .select('id,code,status')
+      .eq('code', roomCode)
+      .single();
+
+    if (!error && data?.id) {
+      const now = Date.now();
+      registeredRooms.set(roomCode, {
+        code: roomCode,
+        source: 'supabase',
+        roomId: data.id,
+        registeredAt: now,
+        lastSeenAt: now,
+      });
+
+      return res.json({
+        code: roomCode,
+        players: [],
+        gameState: null,
+        registered: true,
+        source: 'supabase',
+        roomId: data.id,
+        status: data.status || null,
+      });
+    }
+  }
+
   return res.status(404).json({ error: 'Room not found' });
-});
+}));
 
 // Back-compat endpoint:
 // - /api/rooms?roomcode=ABC123 (or roomCode/code)
 // - /api/rooms (no query) -> list known rooms (legacy in-memory + registered)
-app.get('/api/rooms', (req, res) => {
+app.get('/api/rooms', asyncRoute(async (req, res) => {
   const raw = req.query.roomcode || req.query.roomCode || req.query.code;
 
   // If no room code provided, return a list of rooms for controller discovery.
@@ -275,6 +383,7 @@ app.get('/api/rooms', (req, res) => {
       code: room.code,
       players: room.players,
       gameState: room.gameState,
+      source: 'legacy',
     });
   }
 
@@ -292,12 +401,43 @@ app.get('/api/rooms', (req, res) => {
     });
   }
 
+  // Final fallback: if Supabase admin is configured, resolve the room directly from DB.
+  const sb = getSupabaseAdminClient();
+  if (sb) {
+    const { data, error } = await sb
+      .from('rooms')
+      .select('id,code,status')
+      .eq('code', roomCode)
+      .single();
+
+    if (!error && data?.id) {
+      const now = Date.now();
+      registeredRooms.set(roomCode, {
+        code: roomCode,
+        source: 'supabase',
+        roomId: data.id,
+        registeredAt: now,
+        lastSeenAt: now,
+      });
+
+      return res.json({
+        code: roomCode,
+        players: [],
+        gameState: null,
+        registered: true,
+        source: 'supabase',
+        roomId: data.id,
+        status: data.status || null,
+      });
+    }
+  }
+
   return res.status(404).json({
     error: 'Room not found',
     roomCode,
-    hint: 'This server stores legacy rooms in-memory and also supports bridged registrations. If you are using Supabase multiplayer, the host must register the room code with /api/rooms/register.'
+    hint: 'This server stores legacy rooms in-memory and also supports bridged registrations. If you are using Supabase multiplayer, configure SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY on the server (or have the host call /api/rooms/register).' 
   });
-});
+}));
 
 // Register a room code (used by the host UI when rooms are created in Supabase)
 app.post('/api/rooms/register', (req, res) => {
@@ -395,6 +535,33 @@ async function loadSupabaseGameState(roomId, supabaseAdmin) {
   return { state: data?.state_json ?? null, error: null };
 }
 
+async function ensureSupabaseGameStateInitialized(roomId, roomCode, supabaseAdmin) {
+  // If a state already exists, use it.
+  const existing = await loadSupabaseGameState(roomId, supabaseAdmin);
+  if (existing.state && typeof existing.state === 'object') {
+    return { state: existing.state, initialized: false, error: null };
+  }
+
+  // Seed a minimal state from the players table.
+  const { data: playersRows, error: playersError } = await supabaseAdmin
+    .from('players')
+    .select('id,name,faction,color,is_ready,is_host')
+    .eq('room_id', roomId);
+
+  if (playersError) {
+    return { state: null, initialized: false, error: playersError.message || 'Failed to load players for state init' };
+  }
+
+  const state = createMinimalGameStateFromPlayers(playersRows || []);
+  const saved = await saveSupabaseGameState(roomId, state, supabaseAdmin);
+  if (!saved.ok) {
+    return { state: null, initialized: false, error: saved.error || 'Failed to initialize game state' };
+  }
+
+  console.log(`[STATE INIT] Seeded minimal game state for room ${roomCode} (${roomId})`);
+  return { state, initialized: true, error: null };
+}
+
 async function saveSupabaseGameState(roomId, state, supabaseAdmin) {
   if (!supabaseAdmin) return { ok: false, error: 'Supabase admin not configured' };
   const { error } = await supabaseAdmin
@@ -427,9 +594,10 @@ async function getRoomActionContext(req, res) {
     return null;
   }
 
-  const { state, error } = await loadSupabaseGameState(roomId, sb);
+  const ensured = await ensureSupabaseGameStateInitialized(roomId, roomCode, sb);
+  const state = ensured.state;
   if (!state || typeof state !== 'object') {
-    res.status(400).json({ success: false, error: error || 'Game state not initialized for this room' });
+    res.status(400).json({ success: false, error: ensured.error || 'Game state not initialized for this room' });
     return null;
   }
   if (!Array.isArray(state.players)) {
@@ -820,6 +988,22 @@ app.post('/api/rooms/:roomCode/pass', asyncRoute(async (req, res) => {
 
 // Global error handler (must be registered after routes)
 app.use((err, req, res, next) => {
+  // Express JSON body parse errors come through here as SyntaxError
+  // (often caused by sending escaped JSON like: {\"roomCode\":\"ABC123\"}).
+  const isBodyParseError =
+    (err && typeof err === 'object' && err.type === 'entity.parse.failed') ||
+    (err instanceof SyntaxError && 'body' in err);
+
+  if (isBodyParseError) {
+    console.warn('[HTTP] Invalid JSON body:', err?.message || err);
+    if (res.headersSent) return next(err);
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid JSON body',
+      hint: 'Send raw JSON with Content-Type: application/json. Example body: {"roomCode":"ABC123","playerName":"Alice"}',
+    });
+  }
+
   console.error('[HTTP ERROR]', err);
   if (res.headersSent) return next(err);
   return res.status(500).json({
