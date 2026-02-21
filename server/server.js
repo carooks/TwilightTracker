@@ -226,7 +226,29 @@ app.post('/api/rooms/join', asyncRoute(async (req, res) => {
     .single();
 
   if (roomErr || !roomRow?.id) {
-    return res.status(404).json({ error: 'Room not found', roomCode: code, kind: 'supabase' });
+    const reg = registeredRooms.get(code) || null;
+
+    let urlHost = null;
+    try {
+      const raw = (process.env.SUPABASE_URL || '').trim();
+      if (raw) urlHost = new URL(raw).host;
+    } catch {
+      urlHost = null;
+    }
+
+    const hint = reg
+      ? 'Room code was registered with this API, but the room was not found in the server\'s configured Supabase project. Ensure Railway env vars SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY point at the SAME Supabase project the host UI is using.'
+      : 'Room not found in the server\'s configured Supabase project. If the room was created via the Netlify UI, ensure the Railway server is configured with SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY for that same project.';
+
+    return res.status(404).json({
+      error: 'Room not found',
+      roomCode: code,
+      kind: 'supabase',
+      hint,
+      registered: Boolean(reg),
+      registeredRoomId: reg?.roomId || null,
+      supabaseUrlHost: urlHost,
+    });
   }
 
   const roomId = roomRow.id;
