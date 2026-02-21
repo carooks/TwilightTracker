@@ -285,6 +285,16 @@ curl -X POST http://localhost:3001/api/register-controller \
 curl -X POST http://localhost:3001/api/button \
   -H "Content-Type: application/json" \
   -d '{"controllerId":"test-1","playerSlot":0,"action":"ADVANCE_TURN"}'
+
+# Update player lobby fields (faction/color/isReady/isHost)
+curl -X POST http://localhost:3001/api/rooms/ABC123/players/update \
+  -H "Content-Type: application/json" \
+  -d '{"playerId":"player-1","faction":"Sol","color":"blue","isReady":true,"isHost":false}'
+
+# Un-pass a player (unset hasPassed)
+curl -X POST http://localhost:3001/api/rooms/ABC123/pass/unset \
+  -H "Content-Type: application/json" \
+  -d '{"playerId":"player-1"}'
 ```
 
 The web app should respond to these simulated button presses just like real hardware.
