@@ -6,11 +6,10 @@
 
 # Production-only environment variables
 [context.production.environment]
-  # Non-secret runtime config for the frontend build.
-  # You can still override these in the Netlify UI if needed.
-  # Supabase (browser-safe anon key)
-  VITE_SUPABASE_URL = "https://sltpnxrgbxwffwbzupls.supabase.co"
-  VITE_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNsdHBueHJnYnh3ZmZ3Ynp1cGxzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjUyMjQzOTEsImV4cCI6MjA4MDgwMDM5MX0.m7VGBbJcdpSJ7G0yZw55bKZHYfoUeaGRHAPPMd7vCpQ"
+  # NOTE: Do NOT hard-code Supabase credentials in this repo.
+  # Configure these in the Netlify UI (Site settings → Environment variables) and trigger a rebuild.
+  # - VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
+  # - VITE_SUPABASE_ANON_KEY=<your-public-anon-jwt>
   # Hardware bridge runs on Railway and uses WebSocket on /hardware-ws
   VITE_HARDWARE_BRIDGE_API = "https://twilighttracker-production.up.railway.app"
   VITE_HARDWARE_BRIDGE_URL = "wss://twilighttracker-production.up.railway.app/hardware-ws"

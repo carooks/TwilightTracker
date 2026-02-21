@@ -291,7 +291,8 @@ function App() {
         
         toast.success(`Room created: ${result.roomCode}`);
       } catch (error) {
-        toast.error('Failed to create room. Check your Supabase configuration.');
+        const message = error instanceof Error ? error.message : 'Failed to create room.';
+        toast.error(message || 'Failed to create room. Check your Supabase configuration.');
       }
     } else {
       setAppMode('player-join');
@@ -318,7 +319,8 @@ function App() {
       
       toast.success(`Joined room ${code}!`);
     } catch (error) {
-      toast.error('Failed to join room. Check the code and try again.');
+      const message = error instanceof Error ? error.message : 'Failed to join room.';
+      toast.error(message || 'Failed to join room. Check the code and try again.');
     }
   };
 

@@ -4,7 +4,7 @@
 
 1. **Supabase Project Created** ✅
    - Your credentials are configured in `.env`
-   - URL: `https://sltpnxrgbxwffwbzupls.supabase.co`
+   - URL: `https://<your-project-ref>.supabase.co`
 
 2. **Code Migration Complete** ✅
    - All components updated to use Supabase
@@ -15,7 +15,7 @@
 
 **You need to run the SQL schema in Supabase before testing multiplayer:**
 
-1. Open your Supabase project: https://app.supabase.com/project/sltpnxrgbxwffwbzupls
+1. Open your Supabase project: https://app.supabase.com/project/<your-project-ref>
 2. Click **SQL Editor** in the left sidebar
 3. Click **New Query**
 4. Copy the entire contents of `supabase-schema.sql` (currently open in your editor!)
@@ -64,7 +64,7 @@ Once local testing works:
    - Go to Netlify dashboard
    - Site settings → Environment variables
    - Add:
-     - `VITE_SUPABASE_URL` = `https://sltpnxrgbxwffwbzupls.supabase.co`
+   - `VITE_SUPABASE_URL` = `https://<your-project-ref>.supabase.co`
        - `VITE_SUPABASE_ANON_KEY` = `<YOUR_SUPABASE_PUBLIC_ANON_KEY>`
        - Ensure that you do not expose your secret keys in public repositories.
        - Use environment variables to manage sensitive information securely.

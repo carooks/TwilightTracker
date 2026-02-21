@@ -2,8 +2,23 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 // Browser-safe Supabase client.
 // Uses Vite's build-time env vars and defends against accidentally bundling admin keys.
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseUrlRaw = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKeyRaw = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+
+  // Allow protocol-relative values like //xyz.supabase.co (common copy/paste mistake).
+  if (trimmed.startsWith('//')) return `https:${trimmed}`;
+
+  // If someone enters just xyz.supabase.co, assume https.
+  if (!/^https?:\/\//i.test(trimmed)) return `https://${trimmed}`;
+
+  return trimmed;
+}
+
+const supabaseUrl = normalizeSupabaseUrl(supabaseUrlRaw).replace(/\/+$/, '');
 
 function decodeJwtPayload(token: string): any | null {
   const parts = token.split('.');
@@ -42,6 +57,22 @@ export const supabaseBrowserConfigError: string | null = (() => {
   if (!supabaseUrl || !supabaseAnonKeyRaw) {
     return 'Supabase credentials not found. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.';
   }
+
+  // This repo previously shipped a placeholder Supabase host that no longer exists.
+  // If you see this, create your own Supabase project and update env vars.
+  if (supabaseUrl.includes('sltpnxrgbxwffwbzupls.supabase.co')) {
+    return 'Supabase misconfigured: VITE_SUPABASE_URL points at a placeholder project that does not exist. Set VITE_SUPABASE_URL to your own Supabase Project URL (https://<project-ref>.supabase.co) and redeploy.';
+  }
+
+  try {
+    const url = new URL(supabaseUrl);
+    if (!/^https?:$/.test(url.protocol)) {
+      return 'Supabase misconfigured: VITE_SUPABASE_URL must be an http(s) URL.';
+    }
+  } catch {
+    return 'Supabase misconfigured: VITE_SUPABASE_URL is not a valid URL.';
+  }
+
   return detectSupabaseBrowserKeyProblem(supabaseAnonKeyRaw);
 })();
 

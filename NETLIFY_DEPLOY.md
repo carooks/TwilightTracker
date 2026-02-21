@@ -23,7 +23,7 @@ When prompted:
 
 After deployment completes, add environment variables:
 ```bash
-netlify env:set VITE_SUPABASE_URL "https://sltpnxrgbxwffwbzupls.supabase.co"
+netlify env:set VITE_SUPABASE_URL "https://<your-project-ref>.supabase.co"
 netlify env:set VITE_SUPABASE_ANON_KEY "<YOUR_SUPABASE_PUBLIC_ANON_KEY>"
 ```
 
@@ -70,7 +70,7 @@ git push -u origin main
 
    **Variable 1:**
    - Key: `VITE_SUPABASE_URL`
-   - Value: `https://sltpnxrgbxwffwbzupls.supabase.co`
+  - Value: `https://<your-project-ref>.supabase.co`
    - Scopes: Check all (Production, Deploy previews, Branch deploys)
 
    **Variable 2:**
