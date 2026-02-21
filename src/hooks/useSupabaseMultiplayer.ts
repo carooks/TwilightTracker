@@ -130,6 +130,7 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
         .insert({
           code: roomCode,
           host_id: generateUUID(),
+          max_players: 8,
           status: 'lobby'
         })
         .select()

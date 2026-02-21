@@ -10,7 +10,7 @@ CREATE TABLE rooms (
   code VARCHAR(6) UNIQUE NOT NULL,
   host_id UUID NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  max_players INTEGER DEFAULT 6,
+  max_players INTEGER DEFAULT 8,
   status VARCHAR(20) DEFAULT 'lobby' CHECK (status IN ('lobby', 'in-progress', 'finished'))
 );
 
