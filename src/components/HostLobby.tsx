@@ -21,8 +21,8 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
     setTimeout(() => setCopied(false), 2000);
   };
   
-  // Filter out the host if they haven't joined as a player (empty name)
-  const actualPlayers = players.filter(p => !p.isHost || p.faction);
+  // Host is an operator/bridge entry and should not consume a player slot.
+  const actualPlayers = players.filter(p => !p.isHost);
   const readyCount = actualPlayers.filter(p => p.isReady).length;
   const canStart = actualPlayers.length >= 2 && readyCount === actualPlayers.length;
   

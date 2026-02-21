@@ -216,8 +216,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
         console.log('Reconnecting as existing player:', existingPlayer);
         newPlayerId = existingPlayer.id;
       } else {
-        // Check if room is full (excluding host-only entry)
-        const actualPlayers = existingPlayers?.filter(p => !p.is_host || p.faction) || [];
+        // Check if room is full (host rows never consume a slot)
+        const actualPlayers = existingPlayers?.filter(p => !p.is_host) || [];
         if (actualPlayers.length >= roomData.max_players) {
           throw new Error('Room is full');
         }

@@ -268,7 +268,8 @@ app.post('/api/rooms/join', asyncRoute(async (req, res) => {
   }
 
   const maxPlayers = typeof roomRow.max_players === 'number' ? roomRow.max_players : 8;
-  const actualPlayers = (existingPlayers || []).filter((p) => !p?.is_host || p?.faction);
+  // Host rows are operator/bridge entries and do not consume player slots.
+  const actualPlayers = (existingPlayers || []).filter((p) => !p?.is_host);
   if (actualPlayers.length >= maxPlayers) {
     return res.status(400).json({ error: 'Room is full', kind: 'supabase', roomId });
   }

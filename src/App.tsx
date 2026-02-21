@@ -328,8 +328,8 @@ function App() {
   const handleHostStartGame = async () => {
     if (!multiplayer.room) return;
     
-    // Filter out host-only player (host without faction) before starting game
-    const actualPlayers = multiplayer.room.players.filter((p: any) => !p.isHost || p.faction);
+    // Filter out host operator entries before starting game
+    const actualPlayers = multiplayer.room.players.filter((p: any) => !p.isHost);
     
     // Convert multiplayer players to game players
     const players: Player[] = actualPlayers.map((p: any) => ({
