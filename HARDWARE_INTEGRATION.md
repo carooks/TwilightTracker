@@ -291,10 +291,20 @@ curl -X POST http://localhost:3001/api/rooms/ABC123/players/update \
   -H "Content-Type: application/json" \
   -d '{"playerId":"player-1","faction":"Sol","color":"blue","isReady":true,"isHost":false}'
 
+# Same endpoint, using playerName fallback
+curl -X POST http://localhost:3001/api/rooms/ABC123/players/update \
+  -H "Content-Type: application/json" \
+  -d '{"playerName":"Alice","faction":"Sol","color":"blue","isReady":true}'
+
 # Un-pass a player (unset hasPassed)
 curl -X POST http://localhost:3001/api/rooms/ABC123/pass/unset \
   -H "Content-Type: application/json" \
   -d '{"playerId":"player-1"}'
+
+# Same endpoint, using playerName fallback
+curl -X POST http://localhost:3001/api/rooms/ABC123/pass/unset \
+  -H "Content-Type: application/json" \
+  -d '{"playerName":"Alice"}'
 ```
 
 The web app should respond to these simulated button presses just like real hardware.

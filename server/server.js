@@ -819,13 +819,16 @@ app.get('/api/rooms/:roomCode/players', asyncRoute(async (req, res) => {
 
 // Update lobby-facing player fields (faction/color/isReady/isHost).
 // Designed for remote controllers / scripts.
-// Body: { playerId: string, faction?: string, color?: string, isReady?: boolean, isHost?: boolean }
+// Body: { playerId?: string, playerName?: string, faction?: string, color?: string, isReady?: boolean, isHost?: boolean }
 app.post('/api/rooms/:roomCode/players/update', asyncRoute(async (req, res) => {
   const roomCode = String(req.params.roomCode || '').toUpperCase();
-  const { playerId, faction, color, isReady, isHost } = req.body || {};
+  const { playerId, playerName, faction, color, isReady, isHost } = req.body || {};
 
-  if (!playerId || typeof playerId !== 'string') {
-    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  const rawPlayerId = (typeof playerId === 'string') ? playerId.trim() : '';
+  const rawPlayerName = (typeof playerName === 'string') ? playerName.trim() : '';
+  const lookupKey = rawPlayerId || rawPlayerName;
+  if (!lookupKey) {
+    return res.status(400).json({ success: false, error: 'playerId or playerName must be provided' });
   }
 
   const patch = {};
@@ -844,7 +847,7 @@ app.post('/api/rooms/:roomCode/players/update', asyncRoute(async (req, res) => {
   // LEGACY rooms: update in-memory lobby + (if present) game state.
   const legacyRoom = rooms.get(roomCode);
   if (legacyRoom) {
-    const legacyPlayer = (legacyRoom.players || []).find((p) => p?.id === playerId) || (legacyRoom.players || []).find((p) => p?.name === playerId);
+    const legacyPlayer = (legacyRoom.players || []).find((p) => p?.id === lookupKey) || (legacyRoom.players || []).find((p) => p?.name === lookupKey);
     if (!legacyPlayer) {
       return res.status(404).json({ success: false, error: 'Player not found in legacy room', kind: 'legacy', roomCode });
     }
@@ -889,6 +892,39 @@ app.post('/api/rooms/:roomCode/players/update', asyncRoute(async (req, res) => {
     return res.status(404).json({ success: false, error: 'Room not found', kind: 'supabase', roomCode });
   }
 
+  let effectivePlayerId = rawPlayerId;
+  if (!effectivePlayerId && rawPlayerName) {
+    const { data: idRows, error: idErr } = await sb
+      .from('players')
+      .select('id')
+      .eq('room_id', roomId)
+      .eq('name', rawPlayerName);
+
+    if (idErr) {
+      return res.status(500).json({ success: false, error: idErr.message || 'Failed to resolve playerName', kind: 'supabase', roomCode, roomId });
+    }
+
+    if (!Array.isArray(idRows) || idRows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Player not found in Supabase room', kind: 'supabase', roomCode, roomId });
+    }
+
+    if (idRows.length > 1) {
+      return res.status(400).json({
+        success: false,
+        error: 'Multiple players share this name; use playerId instead',
+        kind: 'supabase',
+        roomCode,
+        roomId,
+      });
+    }
+
+    effectivePlayerId = String(idRows[0]?.id || '').trim();
+  }
+
+  if (!effectivePlayerId) {
+    return res.status(400).json({ success: false, error: 'playerId or playerName must be provided', kind: 'supabase', roomCode, roomId });
+  }
+
   const supabasePatch = {};
   if ('faction' in patch) supabasePatch.faction = patch.faction;
   if ('color' in patch) supabasePatch.color = patch.color;
@@ -903,7 +939,7 @@ app.post('/api/rooms/:roomCode/players/update', asyncRoute(async (req, res) => {
     .from('players')
     .update(supabasePatch)
     .eq('room_id', roomId)
-    .eq('id', playerId)
+    .eq('id', effectivePlayerId)
     .select('id');
 
   if (updateErr) {
@@ -919,7 +955,7 @@ app.post('/api/rooms/:roomCode/players/update', asyncRoute(async (req, res) => {
   const existingState = await loadSupabaseGameState(roomId, sb);
   if (existingState.state && typeof existingState.state === 'object' && Array.isArray(existingState.state.players)) {
     const state = existingState.state;
-    const statePlayer = findPlayerByIdOrName(state, playerId);
+    const statePlayer = findPlayerByIdOrName(state, effectivePlayerId) || (rawPlayerName ? findPlayerByIdOrName(state, rawPlayerName) : null);
     if (statePlayer) {
       if ('faction' in patch) statePlayer.faction = patch.faction;
       if ('color' in patch) statePlayer.color = patch.color;
@@ -940,7 +976,7 @@ app.post('/api/rooms/:roomCode/players/update', asyncRoute(async (req, res) => {
     lastSeenAt: now,
   });
 
-  return res.json({ success: true, kind: 'supabase', roomCode, roomId, playerId });
+  return res.json({ success: true, kind: 'supabase', roomCode, roomId, playerId: effectivePlayerId });
 }));
 
 // Set speaker (playerId)
@@ -1147,7 +1183,7 @@ app.post('/api/rooms/:roomCode/pass', asyncRoute(async (req, res) => {
 }));
 
 // Un-pass (unset hasPassed) for a player.
-// Body: { playerId: string }
+// Body: { playerId?: string, playerName?: string }
 app.post('/api/rooms/:roomCode/pass/unset', asyncRoute(async (req, res) => {
   const ctx = await getRoomActionContext(req, res);
   if (!ctx) return;
@@ -1155,12 +1191,15 @@ app.post('/api/rooms/:roomCode/pass/unset', asyncRoute(async (req, res) => {
   const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
   if (!state) return;
 
-  const { playerId } = req.body || {};
-  if (!playerId || typeof playerId !== 'string') {
-    return res.status(400).json({ success: false, error: 'playerId must be provided' });
+  const { playerId, playerName } = req.body || {};
+  const key = (typeof playerId === 'string' && playerId.trim())
+    ? playerId.trim()
+    : (typeof playerName === 'string' ? playerName.trim() : '');
+  if (!key) {
+    return res.status(400).json({ success: false, error: 'playerId or playerName must be provided' });
   }
 
-  const player = findPlayerByIdOrName(state, playerId);
+  const player = findPlayerByIdOrName(state, key);
   if (!player) {
     return res.status(400).json({ success: false, error: 'playerId not found in game state' });
   }
