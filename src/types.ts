@@ -158,6 +158,9 @@ export interface GameState {
   mecaxTaken: boolean; // Mecatol Rex controlled
   custodiansClaimed: boolean; // Custodians token claimed
   agendaUnlocked: boolean; // Whether Agenda Phase is available
+
+  // Optional: lightweight per-phase checklist state (keyed by `${round}:${phase}:${itemId}`)
+  phaseChecklist?: Record<string, boolean>;
 }
 
 export interface RoundSummary {

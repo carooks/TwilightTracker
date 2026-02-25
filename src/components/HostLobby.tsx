@@ -6,11 +6,13 @@ import { MultiplayerPlayer } from '../hooks/useSupabaseMultiplayer';
 interface HostLobbyProps {
   roomCode: string;
   players: MultiplayerPlayer[];
+  onlinePlayerIds?: string[];
+  connectionStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
   onStartGame: () => void;
   onCancel: () => void;
 }
 
-export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobbyProps) {
+export function HostLobby({ roomCode, players, onlinePlayerIds, connectionStatus, onStartGame, onCancel }: HostLobbyProps) {
   const [copied, setCopied] = useState(false);
   
   const joinUrl = `${window.location.origin}/join/${roomCode}`;
@@ -25,6 +27,9 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
   const actualPlayers = players.filter(p => !p.isHost);
   const readyCount = actualPlayers.filter(p => p.isReady).length;
   const canStart = actualPlayers.length >= 2 && readyCount === actualPlayers.length;
+
+  const onlineSet = new Set(onlinePlayerIds || []);
+  const onlineCount = actualPlayers.filter(p => onlineSet.has(p.id)).length;
   
   // Debug logging
   console.log('HostLobby render:', {
@@ -185,8 +190,19 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
             <div style={{
               color: '#94a3b8',
               fontSize: '14px',
+              textAlign: 'right',
             }}>
-              {readyCount}/{actualPlayers.length} ready
+              <div>
+                {readyCount}/{actualPlayers.length} ready
+              </div>
+              <div>
+                {onlineCount}/{actualPlayers.length} online
+                {connectionStatus ? (
+                  <span style={{ marginLeft: '8px', opacity: 0.85 }}>
+                    • {connectionStatus}
+                  </span>
+                ) : null}
+              </div>
             </div>
           </div>
 
@@ -223,6 +239,17 @@ export function HostLobby({ roomCode, players, onStartGame, onCancel }: HostLobb
                     alignItems: 'center',
                     gap: '12px',
                   }}>
+                    <span
+                      title={onlineSet.has(player.id) ? 'Online' : 'Offline'}
+                      style={{
+                        width: '10px',
+                        height: '10px',
+                        borderRadius: '999px',
+                        backgroundColor: onlineSet.has(player.id) ? '#10b981' : '#64748b',
+                        display: 'inline-block',
+                        flex: '0 0 auto',
+                      }}
+                    />
                     <span style={{
                       fontWeight: '600',
                       color: player.color || '#94a3b8',

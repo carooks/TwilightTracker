@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { GameState, Objective, Battle, Turn, Agenda } from '../types';
 import { useGameTimer, formatTime } from '../hooks/useGameTimer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
@@ -17,6 +17,7 @@ import { KeyboardShortcutsHelp } from './KeyboardShortcutsHelp';
 import { RulebookViewer } from './RulebookViewer';
 import { QuickReferenceCard } from './QuickReferenceCard';
 import { EndGameAwardsModal } from './EndGameAwardsModal';
+import { PhaseChecklistPanel } from './PhaseChecklistPanel';
 import { ObjectiveLibrary, ObjectiveCard } from './ObjectiveLibrary';
 import { StrategyPhasePanel } from './StrategyPhasePanel';
 import { StatusPhasePanel } from './StatusPhasePanel';
@@ -59,6 +60,13 @@ export function GameTracker({
   roomCode,
   toast,
 }: GameTrackerProps) {
+  const resolveActivePlayerIdFromState = (state: GameState): string | null => {
+    if (state.currentPhase === 'Action' && Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
+      return state.turnOrder[state.currentPlayerIndex] || null;
+    }
+    return state.players?.[state.currentPlayerIndex]?.id || null;
+  };
+
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [showMetrics, setShowMetrics] = useState(false);
   const [activeTab, setActiveTab] = useState<TabView>('tracker');
@@ -113,6 +121,10 @@ export function GameTracker({
     return gameState.players;
   };
   const orderedPlayers = getOrderedPlayers();
+
+  const prevPhaseRef = useRef(gameState.currentPhase);
+  const prevActivePlayerIdRef = useRef<string | null>(resolveActivePlayerIdFromState(gameState));
+  const autoBeganActionRoundRef = useRef<number | null>(null);
 
   // Save state to history before making changes
   const saveToHistory = useCallback((action: string) => {
@@ -344,6 +356,58 @@ export function GameTracker({
 
     toast.success('Action Phase started! Turn order determined by strategy cards.');
   }, [gameState.players, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
+
+  // ============================================================================
+  // API / CONTROLLER AUTOMATIONS (host-side)
+  // ============================================================================
+  useEffect(() => {
+    const prevPhase = prevPhaseRef.current;
+    const nextPhase = gameState.currentPhase;
+
+    const currentActive = resolveActivePlayerIdFromState(gameState);
+    const prevActive = prevActivePlayerIdRef.current;
+
+    // 1) Clear strategy picks when entering the Strategy phase ("Pick Strategies").
+    if (prevPhase !== 'Strategy' && nextPhase === 'Strategy') {
+      const hadPicks = gameState.players.some((p) => Boolean(p.strategyCard));
+      if (hadPicks) {
+        saveToHistory('Clear strategy selections');
+        onUpdateGameState({
+          players: gameState.players.map((p) => ({ ...p, strategyCard: undefined })),
+          currentTurnStartTime: null,
+          turnOrder: [],
+        });
+        toast.info('Cleared strategy selections');
+
+        prevPhaseRef.current = nextPhase;
+        prevActivePlayerIdRef.current = currentActive;
+        return;
+      }
+    }
+
+    // 2) Auto-begin Action phase when all strategy cards are assigned (including via API).
+    if (nextPhase === 'Strategy' && allStrategyCardsAssigned(gameState.players)) {
+      if (autoBeganActionRoundRef.current !== gameState.currentRound) {
+        autoBeganActionRoundRef.current = gameState.currentRound;
+        handleBeginActionPhase();
+
+        prevPhaseRef.current = nextPhase;
+        prevActivePlayerIdRef.current = currentActive;
+        return;
+      }
+    }
+
+    // 3) Auto-start turn timer when the active player changes during Action (e.g. API turn/end).
+    const activeChanged = Boolean(prevActive && currentActive && prevActive !== currentActive);
+    const stayedInAction = prevPhase === 'Action' && nextPhase === 'Action';
+
+    if (stayedInAction && activeChanged && !gameState.currentTurnStartTime) {
+      handleStartTurn();
+    }
+
+    prevPhaseRef.current = nextPhase;
+    prevActivePlayerIdRef.current = currentActive;
+  }, [gameState, handleBeginActionPhase, handleStartTurn, onUpdateGameState, saveToHistory, toast]);
 
   // Player passes in Action Phase
   const handlePass = useCallback(() => {
@@ -1136,6 +1200,11 @@ export function GameTracker({
 
           {/* Quick Stats Dashboard */}
           <QuickStats gameState={gameState} />
+
+          <PhaseChecklistPanel
+            gameState={gameState}
+            onUpdateGameState={onUpdateGameState}
+          />
 
           {/* Phase-Specific Panels */}
           

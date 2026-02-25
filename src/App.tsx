@@ -16,7 +16,7 @@
  * 3. Open http://localhost:5173 in your browser
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { GameSetup } from './components/GameSetup';
 import { GameTracker } from './components/GameTracker';
 import { ToastContainer } from './components/ToastContainer';
@@ -27,21 +27,34 @@ import { PlayerJoin } from './components/PlayerJoin';
 import { PlayerView } from './components/PlayerView';
 import { useToast } from './hooks/useToast';
 import { useSupabaseMultiplayer } from './hooks/useSupabaseMultiplayer';
+import { getSupabaseBrowserClient, supabaseBrowserConfigError } from './lib/supabaseBrowser';
 import { GameState, GameSetupForm, Player } from './types';
 
 const STORAGE_KEY = 'twilight-imperium-game-state';
 
 type AppMode = 'selection' | 'solo' | 'host-lobby' | 'host-game' | 'player-join' | 'player-game';
 
+type MultiplayerSession = {
+  roomCode: string;
+  playerId: string;
+  playerName: string;
+  isHost: boolean;
+  timestamp: number;
+};
+
 function App() {
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [showResumePrompt, setShowResumePrompt] = useState(false);
+  const [pendingMultiplayerSession, setPendingMultiplayerSession] = useState<MultiplayerSession | null>(null);
+  const [isResumingMultiplayer, setIsResumingMultiplayer] = useState(false);
   const [appMode, setAppMode] = useState<AppMode>('selection');
   const [roomCode, setRoomCode] = useState<string>('');
   const [playerId, setPlayerId] = useState<string>('');
   const [playerName, setPlayerName] = useState<string>('');
   const toast = useToast();
   const multiplayer = useSupabaseMultiplayer();
+
+  const autoStartGameInLobbyRef = useRef(false);
 
   // Detect /join/:roomCode URL on mount
   useEffect(() => {
@@ -68,61 +81,8 @@ function App() {
         const now = Date.now();
         // Session expires after 4 hours
         if (session.timestamp && now - session.timestamp < 4 * 60 * 60 * 1000) {
-          console.log('Restoring multiplayer session:', session);
-          setRoomCode(session.roomCode);
-          setPlayerId(session.playerId);
-          setPlayerName(session.playerName);
-          
-          // Reconnect to room
-          if (session.isHost) {
-            // Host needs to reconnect to load room data and check game status
-            toast.info(`Reconnecting to room ${session.roomCode}...`);
-            
-            // Query Supabase directly to check room status
-            (async () => {
-              try {
-                const { supabase } = await import('./lib/supabase');
-                const { data: roomData } = await supabase
-                  .from('rooms')
-                  .select('status')
-                  .eq('code', session.roomCode)
-                  .single();
-
-                const isInProgress = roomData?.status === 'in-progress';
-                console.log('Room status check:', roomData?.status, 'In progress:', isInProgress);
-                
-                // Join room to start polling
-                await multiplayer.joinRoom(session.roomCode, session.playerName);
-                
-                if (isInProgress) {
-                  setAppMode('host-game');
-                  toast.success(`Reconnected to game as host`);
-                } else {
-                  setAppMode('host-lobby');
-                  toast.success(`Reconnected to lobby as host`);
-                }
-              } catch (error) {
-                console.log('Failed to reconnect:', error);
-                toast.error('Could not reconnect. Room may have ended.');
-                localStorage.removeItem('multiplayer-session');
-                setAppMode('selection');
-              }
-            })();
-          } else {
-            setAppMode('player-game');
-            toast.info(`Reconnecting to room ${session.roomCode}...`);
-            // Rejoin the room
-            multiplayer.joinRoom(session.roomCode, session.playerName)
-              .then(() => {
-                toast.success(`Reconnected as ${session.playerName}!`);
-              })
-              .catch(() => {
-                console.log('Failed to rejoin room, session may have expired');
-                toast.error('Could not reconnect. Room may have ended.');
-                localStorage.removeItem('multiplayer-session');
-                setAppMode('selection');
-              });
-          }
+          console.log('Found saved multiplayer session:', session);
+          setPendingMultiplayerSession(session as MultiplayerSession);
         } else {
           // Session expired
           localStorage.removeItem('multiplayer-session');
@@ -133,6 +93,65 @@ function App() {
       }
     }
   }, []);
+
+  const handleForgetMultiplayerSession = () => {
+    localStorage.removeItem('multiplayer-session');
+    setPendingMultiplayerSession(null);
+    toast.info('Cleared saved multiplayer session');
+  };
+
+  const handleResumeMultiplayerSession = async () => {
+    if (!pendingMultiplayerSession) return;
+
+    setIsResumingMultiplayer(true);
+    setGameState(null);
+
+    try {
+      if (supabaseBrowserConfigError) {
+        throw new Error(supabaseBrowserConfigError);
+      }
+
+      const supabase = getSupabaseBrowserClient();
+      const normalizedCode = pendingMultiplayerSession.roomCode.toUpperCase();
+
+      const { data: roomData, error: roomError } = await supabase
+        .from('rooms')
+        .select('status')
+        .eq('code', normalizedCode)
+        .single();
+
+      if (roomError || !roomData) {
+        throw new Error('Room not found');
+      }
+
+      const pid = await multiplayer.joinRoom(normalizedCode, pendingMultiplayerSession.playerName);
+
+      setRoomCode(normalizedCode);
+      setPlayerId(pid);
+      setPlayerName(pendingMultiplayerSession.playerName);
+      setPendingMultiplayerSession(null);
+
+      localStorage.setItem('multiplayer-session', JSON.stringify({
+        ...pendingMultiplayerSession,
+        roomCode: normalizedCode,
+        playerId: pid,
+        timestamp: Date.now(),
+      }));
+
+      if (pendingMultiplayerSession.isHost) {
+        setAppMode(roomData.status === 'in-progress' ? 'host-game' : 'host-lobby');
+        toast.success('Reconnected as host');
+      } else {
+        setAppMode('player-game');
+        toast.success(`Reconnected as ${pendingMultiplayerSession.playerName}`);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not reconnect.';
+      toast.error(message);
+    } finally {
+      setIsResumingMultiplayer(false);
+    }
+  };
 
   // Load saved game on mount
   useEffect(() => {
@@ -229,6 +248,7 @@ function App() {
       mecaxTaken: false,
       custodiansClaimed: false,
       agendaUnlocked: false,
+      phaseChecklist: {},
     };
 
     setGameState(newGameState);
@@ -382,6 +402,7 @@ function App() {
       mecaxTaken: false,
       custodiansClaimed: false,
       agendaUnlocked: false,
+      phaseChecklist: {},
     };
 
     setGameState(newGameState);
@@ -405,6 +426,31 @@ function App() {
     }));
     toast.success('Game started!');
   };
+
+  // Host lobby automation: if all players get readied via API/controllers, start the game automatically.
+  useEffect(() => {
+    if (appMode !== 'host-lobby') {
+      autoStartGameInLobbyRef.current = false;
+      return;
+    }
+
+    if (autoStartGameInLobbyRef.current) return;
+    if (!multiplayer.room) return;
+    if (multiplayer.room.status !== 'lobby') return;
+
+    const actualPlayers = (multiplayer.room.players || []).filter((p: any) => !p.isHost);
+    if (actualPlayers.length < 2) return;
+
+    const allReady = actualPlayers.length > 0 && actualPlayers.every((p: any) => Boolean(p.isReady));
+    if (!allReady) return;
+
+    autoStartGameInLobbyRef.current = true;
+    handleHostStartGame().catch((error) => {
+      autoStartGameInLobbyRef.current = false;
+      const message = error instanceof Error ? error.message : 'Failed to auto-start game.';
+      toast.error(message);
+    });
+  }, [appMode, multiplayer.room, toast]);
 
   // Listen for player actions
   useEffect(() => {
@@ -520,6 +566,53 @@ function App() {
       return (
         <>
           <ModeSelection onSelectMode={handleSelectMode} />
+          {pendingMultiplayerSession && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                backgroundColor: 'rgba(5, 8, 20, 0.98)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 10001,
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: '#0b1020',
+                  border: '2px solid #14b8a6',
+                  borderRadius: '16px',
+                  padding: '32px',
+                  width: 'min(560px, 92vw)',
+                  boxShadow: '0 0 40px rgba(20, 184, 166, 0.25)',
+                }}
+              >
+                <h2 style={{ marginTop: 0, color: '#14b8a6' }}>Reconnect?</h2>
+                <div style={{ color: '#94a3b8', marginBottom: '20px', lineHeight: 1.4 }}>
+                  Saved multiplayer session found for room <strong style={{ color: '#e5e7eb' }}>{pendingMultiplayerSession.roomCode}</strong>
+                  {' '}as <strong style={{ color: '#e5e7eb' }}>{pendingMultiplayerSession.playerName}</strong>
+                  {pendingMultiplayerSession.isHost ? ' (Host)' : ''}.
+                </div>
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={handleForgetMultiplayerSession}
+                    disabled={isResumingMultiplayer}
+                    className="ns-button ns-button--ghost"
+                  >
+                    Forget
+                  </button>
+                  <button
+                    onClick={handleResumeMultiplayerSession}
+                    disabled={isResumingMultiplayer}
+                    className="ns-button ns-button--primary"
+                  >
+                    {isResumingMultiplayer ? 'Reconnecting…' : 'Reconnect'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
       );
@@ -530,6 +623,8 @@ function App() {
           <HostLobby
             roomCode={roomCode}
             players={multiplayer.room?.players || []}
+            onlinePlayerIds={multiplayer.onlinePlayerIds}
+            connectionStatus={multiplayer.connectionStatus}
             onStartGame={handleHostStartGame}
             onCancel={() => {
               multiplayer.disconnect();

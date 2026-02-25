@@ -37,6 +37,8 @@ export interface MultiplayerRoom {
 
 interface UseSupabaseMultiplayerReturn {
   isConnected: boolean;
+  connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'error';
+  onlinePlayerIds: string[];
   room: MultiplayerRoom | null;
   playerId: string | null;
   roomId: string | null;
@@ -111,6 +113,10 @@ async function probeBridgeForLegacyRoom(roomCode: string): Promise<{ exists: boo
 
 export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
   const [isConnected, setIsConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<
+    'disconnected' | 'connecting' | 'connected' | 'error'
+  >('disconnected');
+  const [onlinePlayerIds, setOnlinePlayerIds] = useState<string[]>([]);
   const [room, setRoom] = useState<MultiplayerRoom | null>(null);
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [roomId, setRoomId] = useState<string | null>(null);
@@ -163,7 +169,7 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
       roomCodeRef.current = roomCode;
       
       // Subscribe to room updates
-      await subscribeToRoom(roomData.id, roomCode);
+      await subscribeToRoom(roomData.id, roomCode, hostPlayerId, hostName);
 
       return { roomCode, playerId: hostPlayerId };
     } catch (error) {
@@ -249,7 +255,7 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
       await registerRoomCodeWithBridge(normalizedCode, roomData.id);
 
       // Subscribe to room updates
-      await subscribeToRoom(roomData.id, normalizedCode);
+      await subscribeToRoom(roomData.id, normalizedCode, newPlayerId, playerName);
 
       return newPlayerId;
     } catch (error) {
@@ -258,7 +264,12 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     }
   }, []);
 
-  const subscribeToRoom = useCallback(async (roomDbId: string, roomCode: string) => {
+  const subscribeToRoom = useCallback(async (
+    roomDbId: string,
+    roomCode: string,
+    presenceKey: string,
+    presenceName: string
+  ) => {
     ensureSupabaseConfigured();
     const supabase = getSupabaseClient();
     // Unsubscribe from previous channel if exists
@@ -266,14 +277,34 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
       await supabase.removeChannel(channelRef.current);
     }
 
+    setIsConnected(false);
+    setConnectionStatus('connecting');
+    setOnlinePlayerIds([]);
+
     // Create channel for this room
     const channel = supabase.channel(`room:${roomCode}`, {
       config: {
-        broadcast: { self: true }
-      }
+        broadcast: { self: true },
+        presence: { key: presenceKey },
+      },
     });
 
     // Listen for player changes
+
+    // Presence: keep an in-memory view of who is currently connected.
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState();
+        setOnlinePlayerIds(Object.keys(state));
+      })
+      .on('presence', { event: 'join' }, () => {
+        const state = channel.presenceState();
+        setOnlinePlayerIds(Object.keys(state));
+      })
+      .on('presence', { event: 'leave' }, () => {
+        const state = channel.presenceState();
+        setOnlinePlayerIds(Object.keys(state));
+      });
     channel
       .on('postgres_changes', 
         { 
@@ -314,8 +345,27 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
         console.log('Subscription status:', status);
         if (status === 'SUBSCRIBED') {
           setIsConnected(true);
+          setConnectionStatus('connected');
+          channel.track({
+            name: presenceName,
+            ts: Date.now(),
+          }).catch((e) => {
+            console.warn('Presence track failed:', e);
+          });
           console.log('Loading initial room data for room:', roomDbId);
           loadRoomData(roomDbId, roomCode);
+          return;
+        }
+
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setIsConnected(false);
+          setConnectionStatus('error');
+          return;
+        }
+
+        if (status === 'CLOSED') {
+          setIsConnected(false);
+          setConnectionStatus('disconnected');
         }
       });
 
@@ -549,6 +599,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
       channelRef.current = null;
     }
     setIsConnected(false);
+    setConnectionStatus('disconnected');
+    setOnlinePlayerIds([]);
     setRoom(null);
     setPlayerId(null);
     setRoomId(null);
@@ -575,6 +627,8 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
   return {
     isConnected,
+    connectionStatus,
+    onlinePlayerIds,
     room,
     playerId,
     roomId,
