@@ -705,6 +705,61 @@ function parseOptionalBoolean(value) {
   return undefined;
 }
 
+function ensurePlayerTimingFields(player) {
+  if (!player || typeof player !== 'object') return;
+  if (typeof player.totalTurns !== 'number') player.totalTurns = 0;
+  if (typeof player.totalTimeMs !== 'number') player.totalTimeMs = 0;
+  if (!player.timeByPhase || typeof player.timeByPhase !== 'object') {
+    player.timeByPhase = { Strategy: 0, Action: 0, Status: 0, Agenda: 0 };
+  }
+  // Coerce missing phase keys
+  if (typeof player.timeByPhase.Strategy !== 'number') player.timeByPhase.Strategy = 0;
+  if (typeof player.timeByPhase.Action !== 'number') player.timeByPhase.Action = 0;
+  if (typeof player.timeByPhase.Status !== 'number') player.timeByPhase.Status = 0;
+  if (typeof player.timeByPhase.Agenda !== 'number') player.timeByPhase.Agenda = 0;
+}
+
+function ensureStateTurnHistoryFields(state) {
+  if (!state || typeof state !== 'object') return;
+  if (!Array.isArray(state.turns)) state.turns = [];
+  if (typeof state.currentRound !== 'number') state.currentRound = 1;
+  if (typeof state.currentPhase !== 'string') state.currentPhase = 'Action';
+}
+
+function applyEndOfTurnTiming(state, playerId, now) {
+  if (!state || typeof state !== 'object') return;
+  if (typeof now !== 'number') return;
+
+  ensureStateTurnHistoryFields(state);
+
+  const start = (typeof state.currentTurnStartTime === 'number') ? state.currentTurnStartTime : null;
+  if (!start) return;
+
+  const durationMs = Math.max(0, now - start);
+  const player = Array.isArray(state.players)
+    ? state.players.find((p) => p && typeof p === 'object' && p.id === playerId)
+    : null;
+  if (player) {
+    ensurePlayerTimingFields(player);
+    player.totalTurns += 1;
+    player.totalTimeMs += durationMs;
+    const phase = String(state.currentPhase || 'Action');
+    if (player.timeByPhase && phase in player.timeByPhase) {
+      player.timeByPhase[phase] += durationMs;
+    }
+  }
+
+  state.turns.push({
+    id: `turn_${now}_${Math.random()}`,
+    playerId,
+    roundNumber: state.currentRound,
+    phase: state.currentPhase,
+    startTime: start,
+    endTime: now,
+    durationMs,
+  });
+}
+
 function advanceToNextPlayerIndex(state) {
   // Action phase: respect turn order and skip passed players
   if (state.currentPhase === 'Action' && Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
@@ -1128,6 +1183,9 @@ app.post('/api/rooms/:roomCode/turn/end', asyncRoute(async (req, res) => {
     return res.status(400).json({ success: false, error: 'Only the active player can end the turn' });
   }
 
+  // If a turn was running, record timing stats.
+  applyEndOfTurnTiming(state, player.id, Date.now());
+
   state.currentTurnStartTime = null;
   state.currentPlayerIndex = advanceToNextPlayerIndex(state);
   state.activePlayerId = resolveActivePlayerId(state);
@@ -1169,6 +1227,10 @@ app.post('/api/rooms/:roomCode/pass', asyncRoute(async (req, res) => {
   }
 
   player.hasPassed = true;
+
+  // If a turn was running, record timing stats.
+  applyEndOfTurnTiming(state, player.id, Date.now());
+
   state.currentTurnStartTime = null;
   state.currentPlayerIndex = advanceToNextPlayerIndex(state);
   state.activePlayerId = resolveActivePlayerId(state);

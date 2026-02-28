@@ -185,11 +185,114 @@ function App() {
     }
   }, [appMode, multiplayer.room?.status, gameState]);
 
+  const normalizeGameState = (raw: any): GameState | null => {
+    if (!raw || typeof raw !== 'object') return null;
+
+    const allowedPhases = new Set(['Strategy', 'Action', 'Status', 'Agenda']);
+    const rawPhase = typeof raw.currentPhase === 'string' ? raw.currentPhase : 'Strategy';
+    const currentPhase = allowedPhases.has(rawPhase)
+      ? (rawPhase as any)
+      : (rawPhase === 'Lobby' ? 'Strategy' : 'Strategy');
+
+    const playersRaw = Array.isArray(raw.players) ? raw.players : [];
+    const players: Player[] = playersRaw
+      .filter((p: any) => p && typeof p === 'object')
+      .map((p: any, index: number) => {
+        const id = typeof p.id === 'string' && p.id ? p.id : `player_${index}_${Date.now()}`;
+        const name = typeof p.name === 'string' ? p.name : `Player ${index + 1}`;
+        const faction = typeof p.faction === 'string' ? p.faction : '';
+        const color = typeof p.color === 'string' ? p.color : '#64748b';
+        const victoryPoints = typeof p.victoryPoints === 'number' ? p.victoryPoints : 0;
+
+        const timeByPhase = (p.timeByPhase && typeof p.timeByPhase === 'object')
+          ? {
+              Strategy: Number(p.timeByPhase.Strategy || 0),
+              Action: Number(p.timeByPhase.Action || 0),
+              Status: Number(p.timeByPhase.Status || 0),
+              Agenda: Number(p.timeByPhase.Agenda || 0),
+            }
+          : { Strategy: 0, Action: 0, Status: 0, Agenda: 0 };
+
+        return {
+          id,
+          name,
+          faction,
+          color,
+          victoryPoints,
+          publicObjectivesScored: typeof p.publicObjectivesScored === 'number' ? p.publicObjectivesScored : 0,
+          secretObjectivesScored: typeof p.secretObjectivesScored === 'number' ? p.secretObjectivesScored : 0,
+          totalTurns: typeof p.totalTurns === 'number' ? p.totalTurns : 0,
+          totalTimeMs: typeof p.totalTimeMs === 'number' ? p.totalTimeMs : 0,
+          timeByPhase,
+          hasPassed: Boolean(p.hasPassed),
+          strategyCard: typeof p.strategyCard === 'string' ? p.strategyCard : undefined,
+        };
+      });
+
+    const currentPlayerIndex = (typeof raw.currentPlayerIndex === 'number' && Number.isFinite(raw.currentPlayerIndex))
+      ? raw.currentPlayerIndex
+      : 0;
+    const safeCurrentPlayerIndex = players.length > 0
+      ? Math.max(0, Math.min(currentPlayerIndex, players.length - 1))
+      : 0;
+
+    const defaultTurnOrder = players.map((p) => p.id);
+    const turnOrder = Array.isArray(raw.turnOrder) && raw.turnOrder.length > 0
+      ? raw.turnOrder.filter((id: any) => typeof id === 'string')
+      : defaultTurnOrder;
+
+    const derivedActivePlayerId = (currentPhase === 'Action' && Array.isArray(turnOrder) && turnOrder.length > 0)
+      ? (turnOrder[safeCurrentPlayerIndex] || null)
+      : (players[safeCurrentPlayerIndex]?.id || null);
+
+    const timeByPhase = (raw.timeByPhase && typeof raw.timeByPhase === 'object')
+      ? {
+          Strategy: Number(raw.timeByPhase.Strategy || 0),
+          Action: Number(raw.timeByPhase.Action || 0),
+          Status: Number(raw.timeByPhase.Status || 0),
+          Agenda: Number(raw.timeByPhase.Agenda || 0),
+        }
+      : { Strategy: 0, Action: 0, Status: 0, Agenda: 0 };
+
+    const currentRound = typeof raw.currentRound === 'number' ? raw.currentRound : 1;
+
+    const normalized: GameState = {
+      players,
+      currentPlayerIndex: safeCurrentPlayerIndex,
+      currentRound,
+      currentPhase,
+      speakerPlayerId: (typeof raw.speakerPlayerId === 'string' && raw.speakerPlayerId) ? raw.speakerPlayerId : null,
+      activePlayerId: typeof raw.activePlayerId === 'string' ? raw.activePlayerId : derivedActivePlayerId,
+      gameStartTime: typeof raw.gameStartTime === 'number' ? raw.gameStartTime : Date.now(),
+      totalPausedTimeMs: typeof raw.totalPausedTimeMs === 'number' ? raw.totalPausedTimeMs : 0,
+      objectives: Array.isArray(raw.objectives) ? raw.objectives : [],
+      turns: Array.isArray(raw.turns) ? raw.turns : [],
+      battles: Array.isArray(raw.battles) ? raw.battles : [],
+      agendas: Array.isArray(raw.agendas) ? raw.agendas : [],
+      currentTurnStartTime: typeof raw.currentTurnStartTime === 'number' ? raw.currentTurnStartTime : null,
+      isGameActive: typeof raw.isGameActive === 'boolean' ? raw.isGameActive : true,
+      phaseStartTime: typeof raw.phaseStartTime === 'number' ? raw.phaseStartTime : Date.now(),
+      timeByPhase,
+      vpHistory: Array.isArray(raw.vpHistory) ? raw.vpHistory : [{
+        roundNumber: currentRound,
+        playerVPs: players.reduce((acc, p) => ({ ...acc, [p.id]: p.victoryPoints || 0 }), {} as Record<string, number>),
+      }],
+      turnOrder,
+      mecaxTaken: typeof raw.mecaxTaken === 'boolean' ? raw.mecaxTaken : false,
+      custodiansClaimed: typeof raw.custodiansClaimed === 'boolean' ? raw.custodiansClaimed : false,
+      agendaUnlocked: typeof raw.agendaUnlocked === 'boolean' ? raw.agendaUnlocked : false,
+      phaseChecklist: (raw.phaseChecklist && typeof raw.phaseChecklist === 'object') ? raw.phaseChecklist : undefined,
+    };
+
+    return normalized;
+  };
+
   // Listen for game state updates (for host reconnection and player sync)
   useEffect(() => {
     const handleGameStateUpdate = (event: any) => {
       console.log('Game state update received in App:', event.detail);
-      setGameState(event.detail);
+      const normalized = normalizeGameState(event.detail);
+      if (normalized) setGameState(normalized);
     };
 
     window.addEventListener('gameStateUpdate', handleGameStateUpdate);

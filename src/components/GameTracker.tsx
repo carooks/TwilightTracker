@@ -401,7 +401,10 @@ export function GameTracker({
     const activeChanged = Boolean(prevActive && currentActive && prevActive !== currentActive);
     const stayedInAction = prevPhase === 'Action' && nextPhase === 'Action';
 
-    if (stayedInAction && activeChanged && !gameState.currentTurnStartTime) {
+    // Also auto-start the first turn when Strategy -> Action begins.
+    const enteredAction = prevPhase !== 'Action' && nextPhase === 'Action';
+
+    if ((enteredAction || (stayedInAction && activeChanged)) && !gameState.currentTurnStartTime && currentActive) {
       handleStartTurn();
     }
 
