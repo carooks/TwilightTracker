@@ -786,6 +786,44 @@ function advanceToNextPlayerIndex(state) {
   return (state.currentPlayerIndex + 1) % state.players.length;
 }
 
+function normalizeIndex(value, length) {
+  const n = Number.isFinite(value) ? value : 0;
+  if (!Number.isFinite(length) || length <= 0) return 0;
+  return ((n % length) + length) % length;
+}
+
+function pickBestCurrentPlayerIndex(state) {
+  if (!state || !Array.isArray(state.players) || state.players.length === 0) return 0;
+
+  // Action phase: currentPlayerIndex refers to turnOrder
+  if (state.currentPhase === 'Action' && Array.isArray(state.turnOrder) && state.turnOrder.length > 0) {
+    const bounded = normalizeIndex(state.currentPlayerIndex, state.turnOrder.length);
+    const currentPlayerId = state.turnOrder[bounded];
+    const currentPlayer = state.players.find((p) => p && typeof p === 'object' && p.id === currentPlayerId);
+    if (currentPlayer && !currentPlayer.hasPassed) return bounded;
+
+    // Otherwise, pick the first non-passed player in turn order.
+    for (let i = 0; i < state.turnOrder.length; i++) {
+      const playerId = state.turnOrder[i];
+      const player = state.players.find((p) => p && typeof p === 'object' && p.id === playerId);
+      if (player && !player.hasPassed) return i;
+    }
+
+    // Everyone has passed; keep the bounded index.
+    return bounded;
+  }
+
+  // Other phases: currentPlayerIndex refers to players
+  const bounded = normalizeIndex(state.currentPlayerIndex, state.players.length);
+  const currentPlayer = state.players[bounded];
+  if (currentPlayer && typeof currentPlayer === 'object' && !currentPlayer.hasPassed) return bounded;
+  for (let i = 0; i < state.players.length; i++) {
+    const player = state.players[i];
+    if (player && typeof player === 'object' && !player.hasPassed) return i;
+  }
+  return bounded;
+}
+
 function broadcastGameState(roomCode, gameState) {
   broadcastToRoom(roomCode.toUpperCase(), {
     type: 'GAME_STATE_UPDATED',
@@ -1278,6 +1316,117 @@ app.post('/api/rooms/:roomCode/pass/unset', asyncRoute(async (req, res) => {
   const saved = await saveSupabaseGameState(ctx.roomId, state, ctx.sb);
   if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
   return res.json({ success: true });
+}));
+
+// Bulk set hasPassed for ALL players (desync recovery).
+// Body: { hasPassed?: boolean, clearTurnTimer?: boolean }
+// Defaults: hasPassed=false, clearTurnTimer=false
+app.post('/api/rooms/:roomCode/pass/set-all', asyncRoute(async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
+
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
+  if (!state) return;
+
+  const requestedHasPassed = parseOptionalBoolean(req.body?.hasPassed);
+  const hasPassed = requestedHasPassed ?? false;
+  const requestedClearTurnTimer = parseOptionalBoolean(req.body?.clearTurnTimer);
+  const clearTurnTimer = requestedClearTurnTimer ?? false;
+
+  if (!Array.isArray(state.players) || state.players.length === 0) {
+    return res.status(400).json({ success: false, error: 'No players in game state' });
+  }
+
+  state.players.forEach((p) => {
+    if (!p || typeof p !== 'object') return;
+    p.hasPassed = hasPassed;
+  });
+
+  if (clearTurnTimer) {
+    state.currentTurnStartTime = null;
+  }
+
+  state.currentPlayerIndex = pickBestCurrentPlayerIndex(state);
+  state.activePlayerId = resolveActivePlayerId(state) || null;
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({
+      success: true,
+      kind: 'legacy',
+      hasPassed,
+      clearTurnTimer,
+      activePlayerId: state.activePlayerId,
+      currentPlayerIndex: state.currentPlayerIndex,
+      players: state.players.map((p) => ({ id: p?.id ?? null, name: p?.name ?? null, hasPassed: Boolean(p?.hasPassed) })),
+    });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state, ctx.sb);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({
+    success: true,
+    kind: 'supabase',
+    hasPassed,
+    clearTurnTimer,
+    activePlayerId: state.activePlayerId,
+    currentPlayerIndex: state.currentPlayerIndex,
+    players: state.players.map((p) => ({ id: p?.id ?? null, name: p?.name ?? null, hasPassed: Boolean(p?.hasPassed) })),
+  });
+}));
+
+// Alias: reset ALL players to hasPassed=false (desync recovery).
+// Body: { clearTurnTimer?: boolean }
+app.post('/api/rooms/:roomCode/reset-all', asyncRoute(async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
+
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
+  if (!state) return;
+
+  const requestedClearTurnTimer = parseOptionalBoolean(req.body?.clearTurnTimer);
+  const clearTurnTimer = requestedClearTurnTimer ?? false;
+
+  if (!Array.isArray(state.players) || state.players.length === 0) {
+    return res.status(400).json({ success: false, error: 'No players in game state' });
+  }
+
+  state.players.forEach((p) => {
+    if (!p || typeof p !== 'object') return;
+    p.hasPassed = false;
+  });
+
+  if (clearTurnTimer) {
+    state.currentTurnStartTime = null;
+  }
+
+  state.currentPlayerIndex = pickBestCurrentPlayerIndex(state);
+  state.activePlayerId = resolveActivePlayerId(state) || null;
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({
+      success: true,
+      kind: 'legacy',
+      hasPassed: false,
+      clearTurnTimer,
+      activePlayerId: state.activePlayerId,
+      currentPlayerIndex: state.currentPlayerIndex,
+      players: state.players.map((p) => ({ id: p?.id ?? null, name: p?.name ?? null, hasPassed: Boolean(p?.hasPassed) })),
+    });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state, ctx.sb);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({
+    success: true,
+    kind: 'supabase',
+    hasPassed: false,
+    clearTurnTimer,
+    activePlayerId: state.activePlayerId,
+    currentPlayerIndex: state.currentPlayerIndex,
+    players: state.players.map((p) => ({ id: p?.id ?? null, name: p?.name ?? null, hasPassed: Boolean(p?.hasPassed) })),
+  });
 }));
 
 // Global error handler (must be registered after routes)
