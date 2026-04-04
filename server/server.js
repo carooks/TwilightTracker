@@ -911,6 +911,139 @@ app.get('/api/rooms/:roomCode/players', asyncRoute(async (req, res) => {
   });
 }));
 
+// Batch update in-game state fields (desync recovery / controller sync).
+// Applies to the canonical game state (legacy in-memory or Supabase game_states.state_json).
+// Body:
+// {
+//   players: Array<{ playerId?: string, playerName?: string, strategyCard?: string|null, hasPassed?: boolean }>,
+//   speakerPlayerId?: string,
+//   speakerPlayerName?: string,
+//   speaker?: string, // convenience: treated as id-or-name
+//   clearTurnTimer?: boolean,
+//   ignoreMissingPlayers?: boolean
+// }
+app.post('/api/rooms/:roomCode/state/update', asyncRoute(async (req, res) => {
+  const ctx = await getRoomActionContext(req, res);
+  if (!ctx) return;
+
+  const state = ctx.kind === 'legacy' ? requireGameState(ctx.room, res) : ctx.state;
+  if (!state) return;
+
+  const ignoreMissingPlayers = parseOptionalBoolean(req.body?.ignoreMissingPlayers) ?? false;
+  const requestedClearTurnTimer = parseOptionalBoolean(req.body?.clearTurnTimer);
+  const clearTurnTimer = requestedClearTurnTimer ?? false;
+
+  const patchesRaw = req.body?.players;
+  if (patchesRaw !== undefined && !Array.isArray(patchesRaw)) {
+    return res.status(400).json({ success: false, error: 'players must be an array when provided' });
+  }
+
+  const missing = [];
+  const updated = [];
+
+  const patches = Array.isArray(patchesRaw) ? patchesRaw : [];
+  for (const entry of patches) {
+    const playerId = (typeof entry?.playerId === 'string') ? entry.playerId.trim() : '';
+    const playerName = (typeof entry?.playerName === 'string') ? entry.playerName.trim() : '';
+    const key = playerId || playerName;
+    if (!key) {
+      return res.status(400).json({ success: false, error: 'Each players[] entry must include playerId or playerName' });
+    }
+
+    const player = findPlayerByIdOrName(state, key);
+    if (!player) {
+      missing.push(key);
+      if (!ignoreMissingPlayers) {
+        continue;
+      }
+      continue;
+    }
+
+    const passVal = parseOptionalBoolean(entry?.hasPassed);
+    if (passVal !== undefined) {
+      player.hasPassed = passVal;
+    }
+
+    if ('strategyCard' in (entry || {})) {
+      const raw = entry?.strategyCard;
+      if (raw === null || raw === undefined) {
+        delete player.strategyCard;
+      } else if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) {
+          delete player.strategyCard;
+        } else {
+          player.strategyCard = trimmed;
+        }
+      } else {
+        return res.status(400).json({ success: false, error: 'strategyCard must be a string or null' });
+      }
+    }
+
+    updated.push({ id: player.id ?? null, name: player.name ?? null });
+  }
+
+  if (missing.length > 0 && !ignoreMissingPlayers) {
+    return res.status(400).json({
+      success: false,
+      error: 'One or more players not found in game state',
+      missing,
+      hint: 'Use POST /api/rooms/:roomCode/players to list current in-game player ids/names.'
+    });
+  }
+
+  const speakerFromConvenience = (typeof req.body?.speaker === 'string') ? req.body.speaker.trim() : '';
+  const speakerKey =
+    (typeof req.body?.speakerPlayerId === 'string' && req.body.speakerPlayerId.trim())
+      ? req.body.speakerPlayerId.trim()
+      : (typeof req.body?.speakerPlayerName === 'string' && req.body.speakerPlayerName.trim())
+        ? req.body.speakerPlayerName.trim()
+        : speakerFromConvenience;
+
+  if (speakerKey) {
+    const speakerPlayer = findPlayerByIdOrName(state, speakerKey);
+    if (!speakerPlayer) {
+      return res.status(400).json({
+        success: false,
+        error: 'speaker player not found in game state',
+        speaker: speakerKey,
+      });
+    }
+    state.speakerPlayerId = speakerPlayer.id;
+  }
+
+  if (clearTurnTimer) {
+    state.currentTurnStartTime = null;
+  }
+
+  state.currentPlayerIndex = pickBestCurrentPlayerIndex(state);
+  state.activePlayerId = resolveActivePlayerId(state) || null;
+
+  if (ctx.kind === 'legacy') {
+    broadcastGameState(ctx.room.code, state);
+    return res.json({
+      success: true,
+      kind: 'legacy',
+      updatedPlayers: updated,
+      missingPlayers: missing,
+      speakerPlayerId: state.speakerPlayerId ?? null,
+      activePlayerId: state.activePlayerId ?? null,
+    });
+  }
+
+  const saved = await saveSupabaseGameState(ctx.roomId, state, ctx.sb);
+  if (!saved.ok) return res.status(500).json({ success: false, error: saved.error || 'Failed to update game state' });
+  return res.json({
+    success: true,
+    kind: 'supabase',
+    roomId: ctx.roomId,
+    updatedPlayers: updated,
+    missingPlayers: missing,
+    speakerPlayerId: state.speakerPlayerId ?? null,
+    activePlayerId: state.activePlayerId ?? null,
+  });
+}));
+
 // Update lobby-facing player fields (faction/color/isReady/isHost).
 // Designed for remote controllers / scripts.
 // Body: { playerId?: string, playerName?: string, faction?: string, color?: string, isReady?: boolean, isHost?: boolean }
