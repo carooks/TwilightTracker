@@ -644,6 +644,13 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
   const objectiveRelay = gameState?.objectiveRelay;
   const revealedObjectives = Array.isArray(objectiveRelay?.revealedObjectives) ? objectiveRelay.revealedObjectives : [];
   const scoreRequests = Array.isArray(objectiveRelay?.scoreRequests) ? objectiveRelay.scoreRequests : [];
+  const scoredObjectiveNames = new Set(
+    Array.isArray(gameState?.objectives)
+      ? gameState.objectives
+          .filter((o: any) => o && o.playerId === playerId && typeof o.name === 'string')
+          .map((o: any) => o.name)
+      : []
+  );
   const totalResources = planets.reduce((sum, p) => sum + p.resources, 0);
   const totalInfluence = planets.reduce((sum, p) => sum + p.influence, 0);
 
@@ -760,6 +767,14 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
               const objectiveName = typeof o?.objectiveName === 'string' ? o.objectiveName : '';
               const vpValue = typeof o?.vpValue === 'number' ? o.vpValue : 1;
               const type = o?.type === 'secret' ? 'secret' : 'public';
+
+              // Drop off the mobile list once this player has scored it (host approved).
+              const alreadyScored = scoredObjectiveNames.has(objectiveName);
+              const alreadyApproved = scoreRequests.some((r: any) =>
+                r && r.status === 'approved' && r.playerId === playerId && r.objectiveName === objectiveName
+              );
+              if (alreadyScored || alreadyApproved) return null;
+
               const hasPending = scoreRequests.some((r: any) =>
                 r && r.status === 'pending' && r.playerId === playerId && r.objectiveName === objectiveName
               );
