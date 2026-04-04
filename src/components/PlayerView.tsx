@@ -75,6 +75,7 @@ interface PlayerViewProps {
   playerId: string;
   playerName: string;
   room: any;
+  gameState?: any;
   selectFaction: (faction: string, color: string, playerIdOverride?: string) => Promise<void>;
   toggleReady: (playerIdOverride?: string, forceReady?: boolean) => Promise<void>;
   sendAction: (action: string, data?: any) => Promise<void>;
@@ -82,11 +83,12 @@ interface PlayerViewProps {
   onLeave: () => void;
 }
 
-export function PlayerView({ roomCode, roomId, playerId, playerName, room, selectFaction, toggleReady, sendAction, isConnected, onLeave }: PlayerViewProps) {
+export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameState: gameStateFromApp, selectFaction, toggleReady, sendAction, isConnected, onLeave }: PlayerViewProps) {
   const [selectedFaction, setSelectedFaction] = useState<string | null>(null);
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [showNotification, setShowNotification] = useState(false);
-  const [gameState, setGameState] = useState<any>(null);
+  const [localGameState, setLocalGameState] = useState<any>(null);
+  const gameState = gameStateFromApp ?? localGameState;
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   // Game state hooks - must be declared at top level
@@ -150,7 +152,7 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
   // Listen for game state updates
   useEffect(() => {
     const handleGameStateUpdate = (event: any) => {
-      setGameState(event.detail);
+      setLocalGameState(event.detail);
     };
 
     window.addEventListener('gameStateUpdate', handleGameStateUpdate);
@@ -520,6 +522,11 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
 
   // Ready but waiting for game to start
   if (!gameState) {
+    const status = room?.status;
+    const waitingMessage = status === 'in-progress'
+      ? 'Game started — syncing game state...'
+      : 'Waiting for host to start the game...';
+
     return (
       <div style={{
         minHeight: '100vh',
@@ -573,7 +580,7 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
             fontSize: '16px',
             marginBottom: '16px',
           }}>
-            Waiting for host to start the game...
+            {waitingMessage}
           </p>
           <div style={{
             display: 'flex',

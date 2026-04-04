@@ -473,6 +473,8 @@ function App() {
   const handlePlayerJoin = async (code: string, name: string) => {
     try {
       const pid = await multiplayer.joinRoom(code, name);
+      // Ensure player view doesn't render stale local game state from previous sessions.
+      setGameState(null);
       setRoomCode(code);
       setPlayerId(pid);
       setPlayerName(name);
@@ -864,6 +866,7 @@ function App() {
             playerId={playerId}
             playerName={playerName}
             room={multiplayer.room}
+            gameState={gameState}
             selectFaction={multiplayer.selectFaction}
             toggleReady={multiplayer.toggleReady}
             sendAction={multiplayer.sendAction}
