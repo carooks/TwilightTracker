@@ -87,7 +87,7 @@ export function GameTracker({
   });
   const [objectiveLibraryContext, setObjectiveLibraryContext] = useState<{
     playerId: string | null;
-    mode: 'score' | 'browse';
+    mode: 'score' | 'browse' | 'reveal';
   }>({ playerId: null, mode: 'browse' });
   const [hardwareEnabled, setHardwareEnabled] = useState(false);
   
@@ -717,8 +717,27 @@ export function GameTracker({
       handleAddObjective(objective);
       setShowObjectiveLibrary(false);
       toast.success(`${objectiveCard.name} scored!`);
+      return;
     }
-  }, [objectiveLibraryContext, gameState.currentRound, toast]);
+
+    if (objectiveLibraryContext.mode === 'browse' || objectiveLibraryContext.mode === 'reveal') {
+      const relay = gameState.objectiveRelay ?? { revealedObjectives: [], scoreRequests: [] };
+      const objectiveType = objectiveCard.type === 'Secret' ? 'secret' as const : 'public' as const;
+      const alreadyRevealed = relay.revealedObjectives.some((o) => o.objectiveName === objectiveCard.name);
+      const nextRevealed = alreadyRevealed
+        ? relay.revealedObjectives.filter((o) => o.objectiveName !== objectiveCard.name)
+        : [...relay.revealedObjectives, { objectiveName: objectiveCard.name, vpValue: objectiveCard.vp, type: objectiveType }];
+
+      onUpdateGameState({
+        objectiveRelay: {
+          ...relay,
+          revealedObjectives: nextRevealed,
+        },
+      });
+
+      toast.info(alreadyRevealed ? `Hidden: ${objectiveCard.name}` : `Revealed: ${objectiveCard.name}`);
+    }
+  }, [objectiveLibraryContext, gameState, onUpdateGameState, toast]);
 
   // Add a new objective for a player
   const handleAddObjective = (
@@ -906,6 +925,48 @@ export function GameTracker({
     ? gameState.players.find((p) => p.id === gameState.speakerPlayerId)
     : undefined;
 
+  const objectiveRelay = gameState.objectiveRelay ?? { revealedObjectives: [], scoreRequests: [] };
+  const pendingObjectiveRequests = objectiveRelay.scoreRequests.filter((r) => r.status === 'pending');
+
+  const handleRejectObjectiveRequest = useCallback((requestId: string) => {
+    const relay = gameState.objectiveRelay ?? { revealedObjectives: [], scoreRequests: [] };
+    const nextRequests = relay.scoreRequests.map((r) =>
+      r.id === requestId ? { ...r, status: 'rejected' as const, decidedAt: Date.now() } : r
+    );
+    onUpdateGameState({
+      objectiveRelay: {
+        ...relay,
+        scoreRequests: nextRequests,
+      },
+    });
+  }, [gameState.objectiveRelay, onUpdateGameState]);
+
+  const handleApproveObjectiveRequest = useCallback((requestId: string) => {
+    const relay = gameState.objectiveRelay ?? { revealedObjectives: [], scoreRequests: [] };
+    const req = relay.scoreRequests.find((r) => r.id === requestId);
+    if (!req || req.status !== 'pending') return;
+
+    const objective = {
+      playerId: req.playerId,
+      type: req.type,
+      name: req.objectiveName,
+      vpValue: req.vpValue,
+      roundScored: gameState.currentRound,
+    };
+
+    handleAddObjective(objective);
+
+    const nextRequests = relay.scoreRequests.map((r) =>
+      r.id === requestId ? { ...r, status: 'approved' as const, decidedAt: Date.now() } : r
+    );
+    onUpdateGameState({
+      objectiveRelay: {
+        ...relay,
+        scoreRequests: nextRequests,
+      },
+    });
+  }, [gameState, handleAddObjective, onUpdateGameState]);
+
   return (
     <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto' }}>
       {/* Header */}
@@ -1000,7 +1061,7 @@ export function GameTracker({
           {/* Utilities */}
           <button
             onClick={() => {
-              setObjectiveLibraryContext({ playerId: null, mode: 'browse' });
+              setObjectiveLibraryContext({ playerId: null, mode: 'reveal' });
               setShowObjectiveLibrary(true);
             }}
             className="ns-button"
@@ -1071,6 +1132,96 @@ export function GameTracker({
             >
               🔄 New
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Objective Relay */}
+      <div
+        className="ns-panel"
+        style={{
+          marginBottom: '20px',
+          padding: '14px 16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ color: '#e5e7eb', fontWeight: 700 }}>
+            Objective Relay
+          </div>
+          <div style={{ color: '#9ca3af', fontSize: '13px' }}>
+            Tap objectives in the library to reveal/hide.
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 360px' }}>
+            <div style={{ color: '#a78bfa', fontWeight: 700, marginBottom: '6px' }}>Revealed</div>
+            {objectiveRelay.revealedObjectives.length === 0 ? (
+              <div style={{ color: '#64748b', fontSize: '13px' }}>No objectives revealed.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {objectiveRelay.revealedObjectives.map((o) => (
+                  <div key={o.objectiveName} style={{ color: '#e5e7eb', fontSize: '13px' }}>
+                    {o.objectiveName} <span style={{ color: '#9ca3af' }}>({o.vpValue} VP, {o.type})</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ flex: '1 1 460px' }}>
+            <div style={{ color: '#14b8a6', fontWeight: 700, marginBottom: '6px' }}>Pending Requests</div>
+            {pendingObjectiveRequests.length === 0 ? (
+              <div style={{ color: '#64748b', fontSize: '13px' }}>No pending requests.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {pendingObjectiveRequests.map((r) => {
+                  const player = gameState.players.find((p) => p.id === r.playerId);
+                  return (
+                    <div
+                      key={r.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: '1px solid var(--ns-border-subtle)',
+                        backgroundColor: 'rgba(11, 16, 32, 0.6)',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ color: '#e5e7eb', fontSize: '13px' }}>
+                        <span style={{ color: player?.color || '#9ca3af', fontWeight: 700 }}>{player?.name || r.playerId}</span>
+                        {' '}requested{' '}
+                        <span style={{ fontWeight: 700 }}>{r.objectiveName}</span>
+                        <span style={{ color: '#9ca3af' }}> ({r.vpValue} VP, {r.type})</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          onClick={() => handleApproveObjectiveRequest(r.id)}
+                          className="ns-button ns-button--primary"
+                          style={{ padding: '8px 10px', fontSize: '0.85rem' }}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => handleRejectObjectiveRequest(r.id)}
+                          className="ns-button ns-button--ghost"
+                          style={{ padding: '8px 10px', fontSize: '0.85rem' }}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>

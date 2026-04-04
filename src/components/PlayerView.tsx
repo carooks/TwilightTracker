@@ -641,6 +641,9 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
 
   // Game in progress
   const playerGameState = gameState?.players?.find((p: any) => p.id === playerId);
+  const objectiveRelay = gameState?.objectiveRelay;
+  const revealedObjectives = Array.isArray(objectiveRelay?.revealedObjectives) ? objectiveRelay.revealedObjectives : [];
+  const scoreRequests = Array.isArray(objectiveRelay?.scoreRequests) ? objectiveRelay.scoreRequests : [];
   const totalResources = planets.reduce((sum, p) => sum + p.resources, 0);
   const totalInfluence = planets.reduce((sum, p) => sum + p.influence, 0);
 
@@ -722,6 +725,86 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, selec
         >
           Leave
         </button>
+      </div>
+
+      {/* Objectives (Relay) */}
+      <div style={{
+        backgroundColor: '#0b1020',
+        border: '2px solid #334155',
+        borderRadius: '12px',
+        padding: '12px',
+        marginBottom: '16px',
+      }}>
+        <div style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          gap: '10px',
+          marginBottom: '10px',
+        }}>
+          <div style={{ color: '#fbbf24', fontSize: '14px', fontWeight: '700' }}>
+            Objectives
+          </div>
+          <div style={{ color: '#64748b', fontSize: '11px' }}>
+            Request scoring; host approves.
+          </div>
+        </div>
+
+        {revealedObjectives.length === 0 ? (
+          <div style={{ color: '#64748b', fontSize: '12px' }}>
+            No objectives revealed yet.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {revealedObjectives.map((o: any) => {
+              const objectiveName = typeof o?.objectiveName === 'string' ? o.objectiveName : '';
+              const vpValue = typeof o?.vpValue === 'number' ? o.vpValue : 1;
+              const type = o?.type === 'secret' ? 'secret' : 'public';
+              const hasPending = scoreRequests.some((r: any) =>
+                r && r.status === 'pending' && r.playerId === playerId && r.objectiveName === objectiveName
+              );
+              if (!objectiveName) return null;
+
+              return (
+                <div
+                  key={objectiveName}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    backgroundColor: '#111827',
+                    borderRadius: '10px',
+                    padding: '10px',
+                    border: '1px solid #1f2937',
+                  }}
+                >
+                  <div style={{ color: '#f1f5f9', fontSize: '12px', lineHeight: 1.3 }}>
+                    <div style={{ fontWeight: 700 }}>{objectiveName}</div>
+                    <div style={{ color: '#94a3b8', fontSize: '11px' }}>{vpValue} VP • {type}</div>
+                  </div>
+                  <button
+                    onClick={() => sendAction('OBJECTIVE_SCORE_REQUEST', { objectiveName, vpValue, type })}
+                    disabled={hasPending}
+                    style={{
+                      backgroundColor: hasPending ? '#1e293b' : '#10b981',
+                      color: hasPending ? '#94a3b8' : '#050814',
+                      border: hasPending ? '2px solid #334155' : '2px solid #059669',
+                      borderRadius: '10px',
+                      padding: '8px 10px',
+                      fontSize: '12px',
+                      fontWeight: '800',
+                      cursor: hasPending ? 'not-allowed' : 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {hasPending ? 'Requested' : 'Request'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Quick Stats */}

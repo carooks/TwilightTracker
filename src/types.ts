@@ -161,6 +161,25 @@ export interface GameState {
 
   // Optional: lightweight per-phase checklist state (keyed by `${round}:${phase}:${itemId}`)
   phaseChecklist?: Record<string, boolean>;
+
+  // Optional: objective relay state for mobile players (reveal -> request -> approve)
+  objectiveRelay?: {
+    revealedObjectives: Array<{
+      objectiveName: string;
+      vpValue: number;
+      type: 'public' | 'secret';
+    }>;
+    scoreRequests: Array<{
+      id: string;
+      playerId: string;
+      objectiveName: string;
+      vpValue: number;
+      type: 'public' | 'secret';
+      status: 'pending' | 'approved' | 'rejected';
+      requestedAt: number;
+      decidedAt?: number;
+    }>;
+  };
 }
 
 export interface RoundSummary {

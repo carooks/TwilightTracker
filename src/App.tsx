@@ -256,6 +256,10 @@ function App() {
 
     const currentRound = typeof raw.currentRound === 'number' ? raw.currentRound : 1;
 
+    const objectiveRelayRaw = raw.objectiveRelay && typeof raw.objectiveRelay === 'object'
+      ? raw.objectiveRelay
+      : null;
+
     const normalized: GameState = {
       players,
       currentPlayerIndex: safeCurrentPlayerIndex,
@@ -282,6 +286,45 @@ function App() {
       custodiansClaimed: typeof raw.custodiansClaimed === 'boolean' ? raw.custodiansClaimed : false,
       agendaUnlocked: typeof raw.agendaUnlocked === 'boolean' ? raw.agendaUnlocked : false,
       phaseChecklist: (raw.phaseChecklist && typeof raw.phaseChecklist === 'object') ? raw.phaseChecklist : undefined,
+      objectiveRelay: objectiveRelayRaw
+        ? {
+            revealedObjectives: (() => {
+              // Back-compat: older clients stored revealedObjectiveNames: string[]
+              const legacyNames = Array.isArray((objectiveRelayRaw as any).revealedObjectiveNames)
+                ? (objectiveRelayRaw as any).revealedObjectiveNames.filter((n: any) => typeof n === 'string')
+                : [];
+
+              const objects = Array.isArray((objectiveRelayRaw as any).revealedObjectives)
+                ? (objectiveRelayRaw as any).revealedObjectives
+                    .filter((o: any) => o && typeof o === 'object')
+                    .map((o: any) => ({
+                      objectiveName: typeof o.objectiveName === 'string' ? o.objectiveName : '',
+                      vpValue: typeof o.vpValue === 'number' ? o.vpValue : 1,
+                      type: o.type === 'secret' ? 'secret' : 'public',
+                    }))
+                    .filter((o: any) => o.objectiveName)
+                : [];
+
+              if (objects.length > 0) return objects;
+              return legacyNames.map((name: string) => ({ objectiveName: name, vpValue: 1, type: 'public' as const }));
+            })(),
+            scoreRequests: Array.isArray((objectiveRelayRaw as any).scoreRequests)
+              ? (objectiveRelayRaw as any).scoreRequests
+                  .filter((r: any) => r && typeof r === 'object')
+                  .map((r: any) => ({
+                    id: typeof r.id === 'string' ? r.id : `req_${Date.now()}_${Math.random()}`,
+                    playerId: typeof r.playerId === 'string' ? r.playerId : '',
+                    objectiveName: typeof r.objectiveName === 'string' ? r.objectiveName : '',
+                    vpValue: typeof r.vpValue === 'number' ? r.vpValue : 1,
+                    type: r.type === 'secret' ? 'secret' : 'public',
+                    status: r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending',
+                    requestedAt: typeof r.requestedAt === 'number' ? r.requestedAt : Date.now(),
+                    decidedAt: typeof r.decidedAt === 'number' ? r.decidedAt : undefined,
+                  }))
+                  .filter((r: any) => r.playerId && r.objectiveName)
+              : [],
+          }
+        : undefined,
     };
 
     return normalized;
@@ -352,6 +395,10 @@ function App() {
       custodiansClaimed: false,
       agendaUnlocked: false,
       phaseChecklist: {},
+      objectiveRelay: {
+        revealedObjectives: [],
+        scoreRequests: [],
+      },
     };
 
     setGameState(newGameState);
@@ -506,6 +553,10 @@ function App() {
       custodiansClaimed: false,
       agendaUnlocked: false,
       phaseChecklist: {},
+      objectiveRelay: {
+        revealedObjectives: [],
+        scoreRequests: [],
+      },
     };
 
     setGameState(newGameState);
@@ -560,21 +611,74 @@ function App() {
     if (appMode !== 'host-game') return;
 
     const handlePlayerAction = (event: any) => {
-      const { playerId: actionPlayerId, action } = event.detail;
-      
-      if (action.type === 'END_TURN' && gameState) {
-        // Find player and end their turn
-        const playerIndex = gameState.players.findIndex(p => p.id === actionPlayerId);
-        if (playerIndex !== -1 && playerIndex === gameState.currentPlayerIndex) {
-          // End turn logic would go here
-          toast.info(`${gameState.players[playerIndex].name} ended their turn`);
+      const detail = event?.detail;
+
+      // Supabase broadcast format: { playerId, action: string, data: any }
+      const actionPlayerId: string | null = detail && typeof detail.playerId === 'string' ? detail.playerId : null;
+      const actionType: string | null = detail && typeof detail.action === 'string' ? detail.action : null;
+      const actionData: any = detail && 'data' in detail ? detail.data : undefined;
+
+      if (actionType === 'OBJECTIVE_SCORE_REQUEST' && actionPlayerId) {
+        const objectiveName = typeof actionData?.objectiveName === 'string' ? actionData.objectiveName : '';
+        const vpValue = typeof actionData?.vpValue === 'number' ? actionData.vpValue : 1;
+        const type: 'public' | 'secret' = actionData?.type === 'secret' ? 'secret' : 'public';
+        if (!objectiveName) return;
+
+        setGameState((prev) => {
+          if (!prev) return prev;
+          const relay = prev.objectiveRelay ?? { revealedObjectives: [], scoreRequests: [] };
+
+          const alreadyPending = relay.scoreRequests.some(
+            (r) => r.status === 'pending' && r.playerId === actionPlayerId && r.objectiveName === objectiveName
+          );
+          if (alreadyPending) return prev;
+
+          const request = {
+            id: `req_${Date.now()}_${Math.random()}`,
+            playerId: actionPlayerId,
+            objectiveName,
+            vpValue,
+            type,
+            status: 'pending' as const,
+            requestedAt: Date.now(),
+          };
+
+          const newState: GameState = {
+            ...prev,
+            objectiveRelay: {
+              ...relay,
+              scoreRequests: [...relay.scoreRequests, request],
+            },
+          };
+
+          multiplayer.updateGameState(newState);
+          return newState;
+        });
+
+        toast.info(`Objective request: ${objectiveName}`);
+        return;
+      }
+
+      // Legacy websocket multiplayer (if ever used): message.detail contains { type: 'PLAYER_ACTION', playerId, payload }
+      if (detail && detail.type === 'PLAYER_ACTION' && gameState) {
+        const legacyPlayerId = typeof detail.playerId === 'string' ? detail.playerId : null;
+        const legacyPayload = detail.payload;
+        if (legacyPayload?.type === 'END_TURN' && legacyPlayerId) {
+          const playerIndex = gameState.players.findIndex(p => p.id === legacyPlayerId);
+          if (playerIndex !== -1 && playerIndex === gameState.currentPlayerIndex) {
+            toast.info(`${gameState.players[playerIndex].name} ended their turn`);
+          }
         }
       }
     };
 
+    window.addEventListener('playerAction', handlePlayerAction);
     window.addEventListener('multiplayer-action', handlePlayerAction);
-    return () => window.removeEventListener('multiplayer-action', handlePlayerAction);
-  }, [appMode, gameState, toast]);
+    return () => {
+      window.removeEventListener('playerAction', handlePlayerAction);
+      window.removeEventListener('multiplayer-action', handlePlayerAction);
+    };
+  }, [appMode, gameState, multiplayer, toast]);
 
   // Show resume prompt if we have a saved game
   if (showResumePrompt) {
