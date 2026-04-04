@@ -125,6 +125,7 @@ export function GameTracker({
   const prevPhaseRef = useRef(gameState.currentPhase);
   const prevActivePlayerIdRef = useRef<string | null>(resolveActivePlayerIdFromState(gameState));
   const autoBeganActionRoundRef = useRef<number | null>(null);
+  const autoProceededToStatusRoundRef = useRef<number | null>(null);
 
   // Save state to history before making changes
   const saveToHistory = useCallback((action: string) => {
@@ -408,6 +409,36 @@ export function GameTracker({
       handleStartTurn();
     }
 
+    // 4) Auto-proceed to Status phase when all players have passed in Action.
+    // This should work both for UI-driven passes and API/controller updates.
+    if (nextPhase === 'Action' && allPlayersPassed(gameState.players)) {
+      if (autoProceededToStatusRoundRef.current !== gameState.currentRound) {
+        autoProceededToStatusRoundRef.current = gameState.currentRound;
+
+        const now = Date.now();
+        const phaseElapsed = now - gameState.phaseStartTime;
+        const updatedTimeByPhase = { ...gameState.timeByPhase };
+        updatedTimeByPhase[gameState.currentPhase] += phaseElapsed;
+
+        saveToHistory('Auto proceed to Status Phase (all passed)');
+        onUpdateGameState({
+          currentPhase: 'Status',
+          phaseStartTime: now,
+          timeByPhase: updatedTimeByPhase,
+          currentTurnStartTime: null,
+        });
+
+        toast.info('All players passed — proceeding to Status Phase');
+
+        prevPhaseRef.current = 'Status';
+        prevActivePlayerIdRef.current = resolveActivePlayerIdFromState({
+          ...gameState,
+          currentPhase: 'Status',
+        });
+        return;
+      }
+    }
+
     prevPhaseRef.current = nextPhase;
     prevActivePlayerIdRef.current = currentActive;
   }, [gameState, handleBeginActionPhase, handleStartTurn, onUpdateGameState, saveToHistory, toast]);
@@ -583,9 +614,10 @@ export function GameTracker({
 
     saveToHistory('Proceed to Status Phase');
     handlePhaseChange('Status');
+    onUpdateGameState({ currentTurnStartTime: null });
     
     toast.success('Status Phase started!');
-  }, [gameState.players, saveToHistory, handlePhaseChange, toast]);
+  }, [gameState.players, saveToHistory, handlePhaseChange, onUpdateGameState, toast]);
 
   // Toggle Mecatol Rex / Custodians
   const handleToggleMecaxCustodians = useCallback(() => {
