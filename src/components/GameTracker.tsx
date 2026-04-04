@@ -98,7 +98,9 @@ export function GameTracker({
   const { totalGameTimeMs, currentTurnTimeMs } = useGameTimer(
     gameState.gameStartTime,
     gameState.currentTurnStartTime,
-    gameState.isGameActive
+    gameState.isGameActive,
+    gameState.totalPausedTimeMs,
+    gameState.pauseStartTime
   );
 
   // Get current player - respect turn order in Action phase
@@ -126,6 +128,7 @@ export function GameTracker({
   const prevActivePlayerIdRef = useRef<string | null>(resolveActivePlayerIdFromState(gameState));
   const autoBeganActionRoundRef = useRef<number | null>(null);
   const autoProceededToStatusRoundRef = useRef<number | null>(null);
+  const autoPausedForStrategyRoundRef = useRef<number | null>(null);
 
   // Save state to history before making changes
   const saveToHistory = useCallback((action: string) => {
@@ -155,7 +158,10 @@ export function GameTracker({
   // Handle phase change
   const handlePhaseChange = useCallback((newPhase: typeof gameState.currentPhase) => {
     const now = Date.now();
-    const phaseElapsed = now - gameState.phaseStartTime;
+    const pauseDuration = (gameState.pauseStartTime && !gameState.isGameActive)
+      ? Math.max(0, now - gameState.pauseStartTime)
+      : 0;
+    const phaseElapsed = Math.max(0, (now - gameState.phaseStartTime) - pauseDuration);
     
     // Update time tracking for the phase that just ended
     const updatedTimeByPhase = { ...gameState.timeByPhase };
@@ -167,6 +173,15 @@ export function GameTracker({
       currentPhase: newPhase,
       phaseStartTime: now,
       timeByPhase: updatedTimeByPhase,
+      // If we were paused, finalize that pause on phase change.
+      ...(pauseDuration > 0
+        ? {
+            isGameActive: true,
+            totalPausedTimeMs: gameState.totalPausedTimeMs + pauseDuration,
+            pauseStartTime: null,
+            currentTurnStartTime: null,
+          }
+        : {}),
     });
 
     toast.info(`Phase changed to ${newPhase}`);
@@ -342,21 +357,40 @@ export function GameTracker({
       return;
     }
 
+    // If we were paused during Strategy assignment, finalize the pause now.
+    const now = Date.now();
+    const pauseDuration = (gameState.pauseStartTime && !gameState.isGameActive)
+      ? Math.max(0, now - gameState.pauseStartTime)
+      : 0;
+
     const newTurnOrder = deriveTurnOrder(gameState.players);
     const resetPlayers = resetPlayerPasses(gameState.players);
 
     saveToHistory('Begin Action Phase');
-    handlePhaseChange('Action');
-    
+    // Apply phase change + resume (if paused) in one atomic update.
+    const phaseElapsed = Math.max(0, (now - gameState.phaseStartTime) - pauseDuration);
+    const updatedTimeByPhase = { ...gameState.timeByPhase };
+    updatedTimeByPhase[gameState.currentPhase] += phaseElapsed;
+
     onUpdateGameState({
+      currentPhase: 'Action',
+      phaseStartTime: now,
+      timeByPhase: updatedTimeByPhase,
       players: resetPlayers,
       turnOrder: newTurnOrder,
       currentPlayerIndex: 0, // Start with first player in turn order
       currentTurnStartTime: null,
+      ...(pauseDuration > 0
+        ? {
+            isGameActive: true,
+            totalPausedTimeMs: gameState.totalPausedTimeMs + pauseDuration,
+            pauseStartTime: null,
+          }
+        : {}),
     });
 
     toast.success('Action Phase started! Turn order determined by strategy cards.');
-  }, [gameState.players, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
+  }, [gameState, onUpdateGameState, saveToHistory, toast]);
 
   // ============================================================================
   // API / CONTROLLER AUTOMATIONS (host-side)
@@ -379,6 +413,25 @@ export function GameTracker({
           turnOrder: [],
         });
         toast.info('Cleared strategy selections');
+
+        prevPhaseRef.current = nextPhase;
+        prevActivePlayerIdRef.current = currentActive;
+        return;
+      }
+    }
+
+    // 1b) Auto-pause the game timer during Strategy assignment.
+    // This stops the overall timer while everyone is picking strategy cards.
+    if (nextPhase === 'Strategy' && !allStrategyCardsAssigned(gameState.players)) {
+      if (gameState.isGameActive && autoPausedForStrategyRoundRef.current !== gameState.currentRound) {
+        autoPausedForStrategyRoundRef.current = gameState.currentRound;
+        saveToHistory('Auto pause (Strategy assignment)');
+        onUpdateGameState({
+          isGameActive: false,
+          pauseStartTime: Date.now(),
+          currentTurnStartTime: null,
+        });
+        toast.info('Paused during Strategy assignment');
 
         prevPhaseRef.current = nextPhase;
         prevActivePlayerIdRef.current = currentActive;

@@ -10,29 +10,37 @@ import { useState, useEffect, useRef } from 'react';
 export function useGameTimer(
   gameStartTime: number | null,
   currentTurnStartTime: number | null,
-  isGameActive: boolean
+  isGameActive: boolean,
+  totalPausedTimeMs: number,
+  pauseStartTime: number | null
 ) {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const intervalRef = useRef<number | null>(null);
 
   // Update current time every second for live timer display
   useEffect(() => {
-    if (isGameActive) {
-      intervalRef.current = window.setInterval(() => {
-        setCurrentTime(Date.now());
-      }, 1000);
+    // Always tick once per second while a game has started.
+    // When paused, derived timers will remain stable.
+    if (!gameStartTime) return;
 
-      return () => {
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-        }
-      };
-    }
-  }, [isGameActive]);
+    intervalRef.current = window.setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 1000);
+
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+      }
+    };
+  }, [gameStartTime]);
 
   // Calculate total game elapsed time
-  const totalGameTimeMs = gameStartTime && isGameActive
-    ? currentTime - gameStartTime
+  const ongoingPauseMs = (!isGameActive && pauseStartTime)
+    ? Math.max(0, currentTime - pauseStartTime)
+    : 0;
+
+  const totalGameTimeMs = gameStartTime
+    ? Math.max(0, currentTime - gameStartTime - totalPausedTimeMs - ongoingPauseMs)
     : 0;
 
   // Calculate current turn elapsed time

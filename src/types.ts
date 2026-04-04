@@ -140,6 +140,7 @@ export interface GameState {
   activePlayerId?: string | null;
   gameStartTime: number; // Timestamp when game started
   totalPausedTimeMs: number; // Time paused (if we add pause functionality)
+  pauseStartTime: number | null; // Timestamp when a pause began (null when not paused)
   objectives: Objective[];
   turns: Turn[]; // History of all turns
   battles: Battle[]; // History of all battles
