@@ -231,6 +231,31 @@ function App() {
     }
   };
 
+  const handleCreateNewHostRoom = async () => {
+    try {
+      const result = await multiplayer.createRoom('Host');
+      setRoomCode(result.roomCode);
+      setPlayerId(result.playerId);
+      setPlayerName('Host');
+      setAppMode('host-lobby');
+
+      localStorage.setItem('multiplayer-session', JSON.stringify({
+        roomCode: result.roomCode,
+        playerId: result.playerId,
+        playerName: 'Host',
+        isHost: true,
+        timestamp: Date.now(),
+      }));
+
+      setShowManualHostRejoin(false);
+      setManualHostRoomCode('');
+      toast.success(`Room created: ${result.roomCode}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to create room.';
+      toast.error(message || 'Failed to create room. Check your Supabase configuration.');
+    }
+  };
+
   // Load saved game on mount
   useEffect(() => {
     const savedData = localStorage.getItem(STORAGE_KEY);
@@ -623,27 +648,10 @@ function App() {
     if (mode === 'solo') {
       setAppMode('solo');
     } else if (mode === 'host') {
-      try {
-        // Create multiplayer room
-        const result = await multiplayer.createRoom('Host');
-        setRoomCode(result.roomCode);
-        setPlayerId(result.playerId);
-        setAppMode('host-lobby');
-        
-        // Save session for reconnection
-        localStorage.setItem('multiplayer-session', JSON.stringify({
-          roomCode: result.roomCode,
-          playerId: result.playerId,
-          playerName: 'Host',
-          isHost: true,
-          timestamp: Date.now(),
-        }));
-        
-        toast.success(`Room created: ${result.roomCode}`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to create room.';
-        toast.error(message || 'Failed to create room. Check your Supabase configuration.');
-      }
+      // Show a host entry menu so users can either create a new room or rejoin an existing one.
+      // This avoids the common "I clicked Host and lost my game" failure mode.
+      setManualHostRoomCode('');
+      setShowManualHostRejoin(true);
     } else {
       setAppMode('player-join');
     }
@@ -1069,30 +1077,6 @@ function App() {
       return (
         <>
           <ModeSelection onSelectMode={handleSelectMode} />
-          <div style={{
-            position: 'fixed',
-            left: 0,
-            right: 0,
-            bottom: 18,
-            display: 'flex',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-            zIndex: 10000,
-          }}>
-            <div style={{ pointerEvents: 'auto' }}>
-              <button
-                type="button"
-                className="ns-button ns-button--ghost"
-                onClick={() => {
-                  setManualHostRoomCode('');
-                  setShowManualHostRejoin(true);
-                }}
-              >
-                Rejoin as Host
-              </button>
-            </div>
-          </div>
-
           {showManualHostRejoin && (
             <div
               style={{
@@ -1115,10 +1099,23 @@ function App() {
                   boxShadow: '0 0 40px rgba(251, 191, 36, 0.18)',
                 }}
               >
-                <h2 style={{ marginTop: 0, color: '#fbbf24' }}>Rejoin as Host</h2>
+                <h2 style={{ marginTop: 0, color: '#fbbf24' }}>Host Multiplayer</h2>
                 <div style={{ color: '#94a3b8', marginBottom: '16px', lineHeight: 1.4 }}>
-                  Enter the room code. This will reconnect you using the existing host record for that room.
+                  Create a new room, or rejoin an existing room by code using the saved host record.
                 </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="ns-button ns-button--primary"
+                    disabled={isManualHostRejoining}
+                    onClick={handleCreateNewHostRoom}
+                  >
+                    Create New Room
+                  </button>
+                  <div style={{ color: '#64748b', fontSize: '12px' }}>or</div>
+                </div>
+
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '18px' }}>
                   <input
                     value={manualHostRoomCode}
@@ -1133,6 +1130,11 @@ function App() {
                     }}
                     maxLength={6}
                     disabled={isManualHostRejoining}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        handleManualHostRejoin();
+                      }
+                    }}
                   />
                 </div>
                 <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
@@ -1152,7 +1154,7 @@ function App() {
                     disabled={isManualHostRejoining}
                     onClick={handleManualHostRejoin}
                   >
-                    {isManualHostRejoining ? 'Rejoining…' : 'Rejoin'}
+                    {isManualHostRejoining ? 'Rejoining…' : 'Rejoin Existing'}
                   </button>
                 </div>
               </div>
