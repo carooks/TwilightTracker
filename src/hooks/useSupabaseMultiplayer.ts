@@ -43,7 +43,7 @@ interface UseSupabaseMultiplayerReturn {
   playerId: string | null;
   roomId: string | null;
   createRoom: (hostName: string) => Promise<{ roomCode: string; playerId: string }>;
-  joinRoom: (roomCode: string, playerName: string) => Promise<string>;
+  joinRoom: (roomCode: string, playerName: string, existingPlayerId?: string | null) => Promise<string>;
   selectFaction: (faction: string, color: string) => Promise<void>;
   toggleReady: () => Promise<void>;
   startGame: () => Promise<void>;
@@ -178,7 +178,7 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     }
   }, []);
 
-  const joinRoom = useCallback(async (roomCode: string, playerName: string) => {
+  const joinRoom = useCallback(async (roomCode: string, playerName: string, existingPlayerId?: string | null) => {
     try {
       ensureSupabaseConfigured();
       const supabase = getSupabaseClient();
@@ -212,11 +212,19 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
         .select('*')
         .eq('room_id', roomData.id);
 
-      // Look for existing player with same name (reconnection scenario)
-      // Allow finding host players for reconnection
-      const existingPlayer = existingPlayers?.find(p => p.name === playerName);
+      // Prefer rejoining by playerId when available. This avoids name collisions
+      // and lets the host reclaim their slot after a disconnect/sleep.
+      const existingPlayerById = existingPlayerId
+        ? existingPlayers?.find((p: any) => p?.id === existingPlayerId) || null
+        : null;
+
+      // Fallback: look for existing player with same name (legacy reconnection scenario)
+      // Allow finding host players for reconnection.
+      const existingPlayerByName = existingPlayers?.find((p: any) => p?.name === playerName) || null;
       
       let newPlayerId: string;
+
+      const existingPlayer = existingPlayerById || existingPlayerByName;
 
       if (existingPlayer) {
         // Reuse existing player ID for reconnection

@@ -47,6 +47,9 @@ function App() {
   const [showResumePrompt, setShowResumePrompt] = useState(false);
   const [pendingMultiplayerSession, setPendingMultiplayerSession] = useState<MultiplayerSession | null>(null);
   const [isResumingMultiplayer, setIsResumingMultiplayer] = useState(false);
+  const [showManualHostRejoin, setShowManualHostRejoin] = useState(false);
+  const [manualHostRoomCode, setManualHostRoomCode] = useState('');
+  const [isManualHostRejoining, setIsManualHostRejoining] = useState(false);
   const [appMode, setAppMode] = useState<AppMode>('selection');
   const [roomCode, setRoomCode] = useState<string>('');
   const [playerId, setPlayerId] = useState<string>('');
@@ -124,7 +127,11 @@ function App() {
         throw new Error('Room not found');
       }
 
-      const pid = await multiplayer.joinRoom(normalizedCode, pendingMultiplayerSession.playerName);
+      const pid = await multiplayer.joinRoom(
+        normalizedCode,
+        pendingMultiplayerSession.playerName,
+        pendingMultiplayerSession.playerId
+      );
 
       setRoomCode(normalizedCode);
       setPlayerId(pid);
@@ -150,6 +157,77 @@ function App() {
       toast.error(message);
     } finally {
       setIsResumingMultiplayer(false);
+    }
+  };
+
+  const handleManualHostRejoin = async () => {
+    const normalizedCode = String(manualHostRoomCode || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{6}$/.test(normalizedCode)) {
+      toast.error('Enter a valid 6-character room code');
+      return;
+    }
+
+    setIsManualHostRejoining(true);
+    setGameState(null);
+
+    try {
+      if (supabaseBrowserConfigError) {
+        throw new Error(supabaseBrowserConfigError);
+      }
+
+      const supabase = getSupabaseBrowserClient();
+
+      const { data: roomRow, error: roomError } = await supabase
+        .from('rooms')
+        .select('id,code,status')
+        .eq('code', normalizedCode)
+        .single();
+
+      if (roomError || !roomRow?.id) {
+        throw new Error('Room not found');
+      }
+
+      // Only allow "manual host rejoin" if a host record already exists in the room.
+      const { data: hostRows, error: hostError } = await supabase
+        .from('players')
+        .select('id,name,is_host,joined_at')
+        .eq('room_id', roomRow.id)
+        .eq('is_host', true)
+        .order('joined_at', { ascending: true });
+
+      if (hostError) {
+        throw hostError;
+      }
+
+      const hostPlayer = Array.isArray(hostRows) ? hostRows[0] : null;
+      if (!hostPlayer?.id || !hostPlayer?.name) {
+        throw new Error('No host record found for this room');
+      }
+
+      const pid = await multiplayer.joinRoom(normalizedCode, hostPlayer.name, hostPlayer.id);
+
+      setRoomCode(normalizedCode);
+      setPlayerId(pid);
+      setPlayerName(hostPlayer.name);
+
+      localStorage.setItem('multiplayer-session', JSON.stringify({
+        roomCode: normalizedCode,
+        playerId: pid,
+        playerName: hostPlayer.name,
+        isHost: true,
+        timestamp: Date.now(),
+      }));
+
+      setShowManualHostRejoin(false);
+      setManualHostRoomCode('');
+
+      setAppMode(roomRow.status === 'in-progress' ? 'host-game' : 'host-lobby');
+      toast.success('Rejoined as host');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not rejoin as host.';
+      toast.error(message);
+    } finally {
+      setIsManualHostRejoining(false);
     }
   };
 
@@ -185,6 +263,55 @@ function App() {
     }
   }, [appMode, multiplayer.room?.status, gameState]);
 
+  // Auto-reconnect multiplayer sessions after sleep/network drops.
+  // This is especially important for the host: a dropped realtime channel should not strand the table.
+  const autoReconnectRef = useRef({ attempts: 0, lastAttemptAt: 0 });
+  useEffect(() => {
+    if (appMode === 'selection' || appMode === 'solo' || appMode === 'player-join') return;
+    if (!roomCode || !playerName) return;
+
+    if (multiplayer.connectionStatus === 'connected') {
+      autoReconnectRef.current = { attempts: 0, lastAttemptAt: 0 };
+      return;
+    }
+
+    if (multiplayer.connectionStatus === 'connecting') return;
+    if (multiplayer.connectionStatus !== 'disconnected' && multiplayer.connectionStatus !== 'error') return;
+
+    const now = Date.now();
+    if (now - autoReconnectRef.current.lastAttemptAt < 5_000) return;
+    if (autoReconnectRef.current.attempts >= 5) return;
+
+    autoReconnectRef.current.attempts += 1;
+    autoReconnectRef.current.lastAttemptAt = now;
+
+    let storedPlayerId: string | null = null;
+    try {
+      const raw = localStorage.getItem('multiplayer-session');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<MultiplayerSession>;
+        const storedCode = typeof parsed.roomCode === 'string' ? parsed.roomCode.toUpperCase() : '';
+        const storedName = typeof parsed.playerName === 'string' ? parsed.playerName : '';
+        if (storedCode === roomCode.toUpperCase() && storedName === playerName) {
+          storedPlayerId = typeof parsed.playerId === 'string' ? parsed.playerId : null;
+        }
+      }
+    } catch {
+      storedPlayerId = null;
+    }
+
+    const playerIdHint = playerId || storedPlayerId;
+
+    multiplayer
+      .joinRoom(roomCode.toUpperCase(), playerName, playerIdHint)
+      .then((pid) => {
+        if (pid && pid !== playerId) setPlayerId(pid);
+      })
+      .catch((error) => {
+        console.warn('Auto-reconnect failed:', error);
+      });
+  }, [appMode, roomCode, playerName, playerId, multiplayer.connectionStatus, multiplayer]);
+
   const normalizeGameState = (raw: any): GameState | null => {
     if (!raw || typeof raw !== 'object') return null;
 
@@ -213,6 +340,24 @@ function App() {
             }
           : { Strategy: 0, Action: 0, Status: 0, Agenda: 0 };
 
+        const planetsRaw = Array.isArray((p as any).planets) ? (p as any).planets : [];
+        const planets = planetsRaw
+          .filter((pl: any) => pl && typeof pl === 'object')
+          .map((pl: any, planetIndex: number) => {
+            const planetId = typeof pl.id === 'string' && pl.id
+              ? pl.id
+              : `planet_${id}_${planetIndex}_${Date.now()}`;
+            const planetName = typeof pl.name === 'string' ? pl.name : '';
+            return {
+              id: planetId,
+              name: planetName,
+              resources: typeof pl.resources === 'number' ? pl.resources : Number(pl.resources || 0),
+              influence: typeof pl.influence === 'number' ? pl.influence : Number(pl.influence || 0),
+              exhausted: Boolean(pl.exhausted),
+            };
+          })
+          .filter((pl: any) => pl.name);
+
         return {
           id,
           name,
@@ -226,6 +371,7 @@ function App() {
           timeByPhase,
           hasPassed: Boolean(p.hasPassed),
           strategyCard: typeof p.strategyCard === 'string' ? p.strategyCard : undefined,
+          planets,
         };
       });
 
@@ -258,6 +404,10 @@ function App() {
 
     const objectiveRelayRaw = raw.objectiveRelay && typeof raw.objectiveRelay === 'object'
       ? raw.objectiveRelay
+      : null;
+
+    const agendaVoteTrackerRaw = raw.agendaVoteTracker && typeof raw.agendaVoteTracker === 'object'
+      ? raw.agendaVoteTracker
       : null;
 
     const normalized: GameState = {
@@ -326,6 +476,32 @@ function App() {
               : [],
           }
         : undefined,
+      agendaVoteTracker: agendaVoteTrackerRaw
+        ? Object.fromEntries(
+            Object.entries(agendaVoteTrackerRaw as Record<string, any>)
+              .filter(([playerId]) => typeof playerId === 'string' && playerId)
+              .map(([playerId, v]) => {
+                const votesAgenda1Raw = (v as any)?.votesAgenda1;
+                const votesAgenda2Raw = (v as any)?.votesAgenda2;
+
+                // Back-compat: older shape used { totalVotes, votesCast }.
+                const legacyVotesCastRaw = (v as any)?.votesCast;
+
+                const votesAgenda1 = typeof votesAgenda1Raw === 'number'
+                  ? votesAgenda1Raw
+                  : (typeof legacyVotesCastRaw === 'number' ? legacyVotesCastRaw : Number(votesAgenda1Raw || legacyVotesCastRaw || 0));
+
+                const votesAgenda2 = typeof votesAgenda2Raw === 'number'
+                  ? votesAgenda2Raw
+                  : Number(votesAgenda2Raw || 0);
+
+                return [playerId, {
+                  votesAgenda1: Number.isFinite(votesAgenda1) ? Math.max(0, votesAgenda1) : 0,
+                  votesAgenda2: Number.isFinite(votesAgenda2) ? Math.max(0, votesAgenda2) : 0,
+                }];
+              })
+          )
+        : undefined,
     };
 
     return normalized;
@@ -363,6 +539,7 @@ function App() {
       },
       hasPassed: false,
       strategyCard: undefined,
+      planets: [],
     }));
 
     const newGameState: GameState = {
@@ -401,6 +578,7 @@ function App() {
         revealedObjectives: [],
         scoreRequests: [],
       },
+      agendaVoteTracker: {},
     };
 
     setGameState(newGameState);
@@ -524,6 +702,7 @@ function App() {
       },
       hasPassed: false,
       strategyCard: undefined,
+      planets: [],
     }));
 
     const newGameState: GameState = {
@@ -562,6 +741,7 @@ function App() {
         revealedObjectives: [],
         scoreRequests: [],
       },
+      agendaVoteTracker: {},
     };
 
     setGameState(newGameState);
@@ -662,6 +842,117 @@ function App() {
 
         toast.info(`Objective request: ${objectiveName}`);
         return;
+      }
+
+      // Planet tracker actions (PlayerView -> host)
+      if (actionPlayerId && actionType) {
+        const requireString = (value: any): string => (typeof value === 'string' ? value.trim() : '');
+        const toFiniteNumber = (value: any): number => {
+          const n = typeof value === 'number' ? value : Number(value);
+          return Number.isFinite(n) ? n : 0;
+        };
+
+        if (actionType === 'PLANET_ADD') {
+          const name = requireString(actionData?.name);
+          if (!name) return;
+          const resources = toFiniteNumber(actionData?.resources);
+          const influence = toFiniteNumber(actionData?.influence);
+
+          setGameState((prev) => {
+            if (!prev) return prev;
+            const nextPlayers = prev.players.map((p) => {
+              if (p.id !== actionPlayerId) return p;
+              const planets = Array.isArray(p.planets) ? p.planets : [];
+              const newPlanet = {
+                id: `planet_${Date.now()}_${Math.random()}`,
+                name,
+                resources,
+                influence,
+                exhausted: false,
+              };
+              return { ...p, planets: [...planets, newPlanet] };
+            });
+
+            const newState: GameState = { ...prev, players: nextPlayers };
+            multiplayer.updateGameState(newState);
+            return newState;
+          });
+          return;
+        }
+
+        if (actionType === 'PLANET_REMOVE') {
+          const planetId = requireString(actionData?.planetId);
+          if (!planetId) return;
+
+          setGameState((prev) => {
+            if (!prev) return prev;
+            const nextPlayers = prev.players.map((p) => {
+              if (p.id !== actionPlayerId) return p;
+              const planets = Array.isArray(p.planets) ? p.planets : [];
+              return { ...p, planets: planets.filter((pl) => pl.id !== planetId) };
+            });
+
+            const newState: GameState = { ...prev, players: nextPlayers };
+            multiplayer.updateGameState(newState);
+            return newState;
+          });
+          return;
+        }
+
+        if (actionType === 'PLANET_SET_EXHAUSTED') {
+          const planetId = requireString(actionData?.planetId);
+          if (!planetId) return;
+          const exhausted = Boolean(actionData?.exhausted);
+
+          setGameState((prev) => {
+            if (!prev) return prev;
+            const nextPlayers = prev.players.map((p) => {
+              if (p.id !== actionPlayerId) return p;
+              const planets = Array.isArray(p.planets) ? p.planets : [];
+              return {
+                ...p,
+                planets: planets.map((pl) => (pl.id === planetId ? { ...pl, exhausted } : pl)),
+              };
+            });
+
+            const newState: GameState = { ...prev, players: nextPlayers };
+            multiplayer.updateGameState(newState);
+            return newState;
+          });
+          return;
+        }
+
+        if (actionType === 'PLANET_TRANSFER') {
+          const planetId = requireString(actionData?.planetId);
+          const toPlayerId = requireString(actionData?.toPlayerId);
+          if (!planetId || !toPlayerId) return;
+          if (toPlayerId === actionPlayerId) return;
+
+          setGameState((prev) => {
+            if (!prev) return prev;
+
+            const fromPlayer = prev.players.find((p) => p.id === actionPlayerId);
+            const fromPlanets = Array.isArray(fromPlayer?.planets) ? fromPlayer!.planets! : [];
+            const planet = fromPlanets.find((pl) => pl.id === planetId);
+            if (!planet) return prev;
+
+            const nextPlayers = prev.players.map((p) => {
+              const planets = Array.isArray(p.planets) ? p.planets : [];
+              if (p.id === actionPlayerId) {
+                return { ...p, planets: planets.filter((pl) => pl.id !== planetId) };
+              }
+              if (p.id === toPlayerId) {
+                return { ...p, planets: [...planets, planet] };
+              }
+              return p;
+            });
+
+            const newState: GameState = { ...prev, players: nextPlayers };
+            multiplayer.updateGameState(newState);
+            return newState;
+          });
+          return;
+        }
       }
 
       // Legacy websocket multiplayer (if ever used): message.detail contains { type: 'PLAYER_ACTION', playerId, payload }
@@ -778,6 +1069,96 @@ function App() {
       return (
         <>
           <ModeSelection onSelectMode={handleSelectMode} />
+          <div style={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 18,
+            display: 'flex',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+            zIndex: 10000,
+          }}>
+            <div style={{ pointerEvents: 'auto' }}>
+              <button
+                type="button"
+                className="ns-button ns-button--ghost"
+                onClick={() => {
+                  setManualHostRoomCode('');
+                  setShowManualHostRejoin(true);
+                }}
+              >
+                Rejoin as Host
+              </button>
+            </div>
+          </div>
+
+          {showManualHostRejoin && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                backgroundColor: 'rgba(5, 8, 20, 0.98)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                zIndex: 10002,
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: '#0b1020',
+                  border: '2px solid #fbbf24',
+                  borderRadius: '16px',
+                  padding: '28px',
+                  width: 'min(560px, 92vw)',
+                  boxShadow: '0 0 40px rgba(251, 191, 36, 0.18)',
+                }}
+              >
+                <h2 style={{ marginTop: 0, color: '#fbbf24' }}>Rejoin as Host</h2>
+                <div style={{ color: '#94a3b8', marginBottom: '16px', lineHeight: 1.4 }}>
+                  Enter the room code. This will reconnect you using the existing host record for that room.
+                </div>
+                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '18px' }}>
+                  <input
+                    value={manualHostRoomCode}
+                    onChange={(e) => setManualHostRoomCode(e.target.value)}
+                    placeholder="ABC123"
+                    className="ns-input"
+                    style={{
+                      flex: 1,
+                      fontFamily: 'monospace',
+                      letterSpacing: '4px',
+                      textTransform: 'uppercase',
+                    }}
+                    maxLength={6}
+                    disabled={isManualHostRejoining}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="ns-button ns-button--ghost"
+                    disabled={isManualHostRejoining}
+                    onClick={() => {
+                      setShowManualHostRejoin(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="ns-button ns-button--primary"
+                    disabled={isManualHostRejoining}
+                    onClick={handleManualHostRejoin}
+                  >
+                    {isManualHostRejoining ? 'Rejoining…' : 'Rejoin'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {pendingMultiplayerSession && (
             <div
               style={{
