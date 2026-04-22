@@ -25,6 +25,7 @@ import { ModeSelection } from './components/ModeSelection';
 import { HostLobby } from './components/HostLobby';
 import { PlayerJoin } from './components/PlayerJoin';
 import { PlayerView } from './components/PlayerView';
+import { MetricsDashboard } from './components/MetricsDashboard';
 import { useToast } from './hooks/useToast';
 import { useSupabaseMultiplayer } from './hooks/useSupabaseMultiplayer';
 import { getSupabaseBrowserClient, supabaseBrowserConfigError } from './lib/supabaseBrowser';
@@ -32,7 +33,7 @@ import { GameState, GameSetupForm, Player } from './types';
 
 const STORAGE_KEY = 'twilight-imperium-game-state';
 
-type AppMode = 'selection' | 'solo' | 'host-lobby' | 'host-game' | 'player-join' | 'player-game';
+type AppMode = 'selection' | 'solo' | 'host-lobby' | 'host-game' | 'player-join' | 'player-game' | 'metrics';
 
 type MultiplayerSession = {
   roomCode: string;
@@ -621,6 +622,41 @@ function App() {
 
   // Start new game (clearing saved data)
   const handleNewGame = () => {
+    // If we have an active game, store a lightweight draft summary for Metrics auto-fill.
+    try {
+      if (gameState && gameState.players && Array.isArray(gameState.players)) {
+        const now = Date.now();
+        const startedAt = typeof gameState.gameStartTime === 'number' ? gameState.gameStartTime : null;
+        const totalPaused = typeof gameState.totalPausedTimeMs === 'number' ? gameState.totalPausedTimeMs : 0;
+        const pauseStart = typeof gameState.pauseStartTime === 'number' ? gameState.pauseStartTime : null;
+        const currentlyPausedMs = pauseStart ? Math.max(0, now - pauseStart) : 0;
+        const effectiveMs = startedAt ? Math.max(0, now - startedAt - totalPaused - currentlyPausedMs) : 0;
+
+        const playedAt = new Date().toISOString().slice(0, 10);
+        const durationMinutes = startedAt ? Math.max(0, Math.round(effectiveMs / 60000)) : null;
+        const results = gameState.players
+          .filter((p) => p && typeof p === 'object')
+          .map((p) => ({
+            playerName: typeof (p as any).name === 'string' ? (p as any).name : '',
+            faction: typeof (p as any).faction === 'string' ? (p as any).faction : '',
+            points: typeof (p as any).victoryPoints === 'number' ? (p as any).victoryPoints : 0,
+          }))
+          .filter((r) => r.playerName);
+
+        if (results.length) {
+          localStorage.setItem('tt-last-completed-game-draft', JSON.stringify({
+            playedAt,
+            durationMinutes,
+            roomCode: roomCode || null,
+            notes: '',
+            results,
+          }));
+        }
+      }
+    } catch {
+      // Best-effort only
+    }
+
     localStorage.removeItem(STORAGE_KEY);
     setGameState(null);
     setShowResumePrompt(false);
@@ -644,7 +680,7 @@ function App() {
   };
 
   // Handle mode selection
-  const handleSelectMode = async (mode: 'solo' | 'host' | 'join') => {
+  const handleSelectMode = async (mode: 'solo' | 'host' | 'join' | 'metrics') => {
     if (mode === 'solo') {
       setAppMode('solo');
     } else if (mode === 'host') {
@@ -653,7 +689,11 @@ function App() {
       setManualHostRoomCode('');
       setShowManualHostRejoin(true);
     } else {
-      setAppMode('player-join');
+      if (mode === 'metrics') {
+        setAppMode('metrics');
+      } else {
+        setAppMode('player-join');
+      }
     }
   };
 
@@ -1260,6 +1300,18 @@ function App() {
             onLeave={() => {
               multiplayer.disconnect();
               localStorage.removeItem('multiplayer-session');
+              setAppMode('selection');
+            }}
+          />
+          <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
+        </>
+      );
+
+    case 'metrics':
+      return (
+        <>
+          <MetricsDashboard
+            onBack={() => {
               setAppMode('selection');
             }}
           />

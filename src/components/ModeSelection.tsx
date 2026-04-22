@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 interface ModeSelectionProps {
-  onSelectMode: (mode: 'solo' | 'host' | 'join') => void;
+  onSelectMode: (mode: 'solo' | 'host' | 'join' | 'metrics') => void;
 }
 
 export function ModeSelection({ onSelectMode }: ModeSelectionProps) {
@@ -25,6 +25,12 @@ export function ModeSelection({ onSelectMode }: ModeSelectionProps) {
       title: '📱 Join Game',
       description: 'Join an existing room with a code',
       color: 'var(--phase-action)',
+    },
+    {
+      id: 'metrics',
+      title: '📈 Metrics',
+      description: 'Log completed games and view your history',
+      color: 'var(--phase-agenda)',
     },
   ];
 
