@@ -57,6 +57,14 @@ export interface AwardAssignment {
   reason?: string;
 }
 
+export interface Planet {
+  id: string;
+  name: string;
+  resources: number;
+  influence: number;
+  exhausted: boolean;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -72,6 +80,7 @@ export interface Player {
   // NEW: Phase flow fields
   hasPassed: boolean;
   strategyCard?: string; // Strategy card assigned in Strategy Phase
+  planets?: Planet[];
 }
 
 export interface Objective {
@@ -159,6 +168,9 @@ export interface GameState {
   mecaxTaken: boolean; // Mecatol Rex controlled
   custodiansClaimed: boolean; // Custodians token claimed
   agendaUnlocked: boolean; // Whether Agenda Phase is available
+
+  // Optional: per-player vote counts for the current Agenda Phase (playerId -> votes on each agenda)
+  agendaVoteTracker?: Record<string, { votesAgenda1: number; votesAgenda2: number }>;
 
   // Optional: lightweight per-phase checklist state (keyed by `${round}:${phase}:${itemId}`)
   phaseChecklist?: Record<string, boolean>;
