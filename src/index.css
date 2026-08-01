@@ -94,7 +94,7 @@ input, select, textarea {
   position: fixed;
   inset: 0;
   z-index: 10000;
-  background-image: url(/Title%20Screen.png);
+  background-image: url(/titlescreen.png);
   background-size: cover;
   background-position: center;
   background-attachment: fixed;
