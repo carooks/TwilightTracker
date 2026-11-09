@@ -24,6 +24,9 @@ import { StatusPhasePanel } from './StatusPhasePanel';
 import { AgendaPhasePanel } from './AgendaPhasePanel';
 import { HardwareControllerPanel } from './HardwareControllerPanel';
 import { ObjectiveNotifications } from './ObjectiveNotifications';
+import { MyGamesTab } from './MyGamesTab';
+import type { AuthState } from '../hooks/useSupabaseAuth';
+import { archiveCompletedGame } from '../lib/gameArchive';
 import {
   allStrategyCardsAssigned,
   allPlayersPassed,
@@ -37,6 +40,8 @@ interface GameTrackerProps {
   onUpdateGameState: (updates: Partial<GameState>) => void;
   onNewGame: () => void;
   roomCode?: string;
+  auth?: AuthState;
+  onOpenLogin?: () => void;
   toast: {
     success: (message: string, duration?: number) => string;
     error: (message: string, duration?: number) => string;
@@ -45,7 +50,7 @@ interface GameTrackerProps {
   };
 }
 
-type TabView = 'tracker' | 'battles' | 'analytics' | 'rounds' | 'data';
+type TabView = 'tracker' | 'battles' | 'analytics' | 'rounds' | 'data' | 'history';
 
 interface HistoryState {
   state: GameState;
@@ -58,6 +63,8 @@ export function GameTracker({
   onUpdateGameState,
   onNewGame,
   roomCode,
+  auth,
+  onOpenLogin,
   toast,
 }: GameTrackerProps) {
   const resolveActivePlayerIdFromState = (state: GameState): string | null => {
@@ -933,7 +940,7 @@ export function GameTracker({
   }, [gameState.currentTurnStartTime]);
 
   // Tab navigation
-  const tabs: TabView[] = ['tracker', 'battles', 'analytics', 'rounds', 'data'];
+  const tabs: TabView[] = ['tracker', 'battles', 'analytics', 'rounds', 'history', 'data'];
   const handleNextTab = useCallback(() => {
     const currentIndex = tabs.indexOf(activeTab);
     const nextIndex = (currentIndex + 1) % tabs.length;
@@ -1203,6 +1210,18 @@ export function GameTracker({
             >
               🏁 End Game
             </button>
+            {onOpenLogin && (
+              <button
+                onClick={onOpenLogin}
+                className="ns-button ns-button--ghost"
+                title={auth?.user ? 'Signed in — manage account' : 'Sign in to claim games & track legacy stats'}
+                style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {auth?.user
+                  ? `● ${auth.profile?.display_name ?? auth.user.email}`
+                  : '○ Sign In'}
+              </button>
+            )}
             <button
               onClick={() => {
                 if (
@@ -1324,7 +1343,7 @@ export function GameTracker({
           backdropFilter: 'blur(10px)',
         }}
       >
-        {(['tracker', 'battles', 'analytics', 'rounds', 'data'] as TabView[]).map((tab) => (
+        {(['tracker', 'battles', 'analytics', 'rounds', 'history', 'data'] as TabView[]).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -1843,6 +1862,22 @@ export function GameTracker({
         />
       )}
 
+      {/* History Tab (legacy archive + claims + compare) */}
+      {activeTab === 'history' && auth && (
+        <MyGamesTab
+          auth={auth}
+          onRequestSignIn={() => onOpenLogin?.()}
+        />
+      )}
+      {activeTab === 'history' && !auth && (
+        <div className="ns-panel" style={{ padding: 24, marginTop: 16 }}>
+          <div className="hud-label" style={{ marginBottom: 8 }}>// Offline</div>
+          <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.9rem' }}>
+            The History tab requires Supabase to be configured.
+          </div>
+        </div>
+      )}
+
       {/* Objectives Modal (works across all tabs) */}
       {selectedPlayer && (
         <ObjectivesModal
@@ -1884,7 +1919,19 @@ export function GameTracker({
         isOpen={showEndGameModal} 
         gameState={gameState}
         onClose={() => setShowEndGameModal(false)} 
-        onEndGame={onNewGame}
+        onEndGame={async () => {
+          try {
+            const archivedId = await archiveCompletedGame(gameState, auth?.user?.id ?? null);
+            if (archivedId) {
+              toast.success('Game archived to your legacy log.');
+            } else if (!auth?.configError) {
+              toast.info('Game was not archived (offline or Supabase unavailable).');
+            }
+          } catch (err) {
+            console.warn('[GameTracker] archive on end failed', err);
+          }
+          onNewGame();
+        }}
       />
     </div>
   );

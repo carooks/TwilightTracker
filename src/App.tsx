@@ -26,8 +26,10 @@ import { HostLobby } from './components/HostLobby';
 import { PlayerJoin } from './components/PlayerJoin';
 import { PlayerView } from './components/PlayerView';
 import { MetricsDashboard } from './components/MetricsDashboard';
+import { LoginModal } from './components/LoginModal';
 import { useToast } from './hooks/useToast';
 import { useSupabaseMultiplayer } from './hooks/useSupabaseMultiplayer';
+import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import { getSupabaseBrowserClient, supabaseBrowserConfigError } from './lib/supabaseBrowser';
 import { GameState, GameSetupForm, Player } from './types';
 
@@ -57,6 +59,11 @@ function App() {
   const [playerName, setPlayerName] = useState<string>('');
   const toast = useToast();
   const multiplayer = useSupabaseMultiplayer();
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const auth = useSupabaseAuth();
+  const signedInLabel = auth.user
+    ? auth.profile?.display_name ?? auth.user.email ?? null
+    : null;
 
   const autoStartGameInLobbyRef = useRef(false);
 
@@ -1116,7 +1123,16 @@ function App() {
     case 'selection':
       return (
         <>
-          <ModeSelection onSelectMode={handleSelectMode} />
+          <ModeSelection
+            onSelectMode={handleSelectMode}
+            onOpenLogin={() => setShowLoginModal(true)}
+            signedInLabel={signedInLabel}
+          />
+          <LoginModal
+            isOpen={showLoginModal}
+            onClose={() => setShowLoginModal(false)}
+            auth={auth}
+          />
           {showManualHostRejoin && (
             <div
               style={{
@@ -1330,6 +1346,13 @@ function App() {
               onNewGame={handleNewGame}
               roomCode={roomCode}
               toast={toast}
+              auth={auth}
+              onOpenLogin={() => setShowLoginModal(true)}
+            />
+            <LoginModal
+              isOpen={showLoginModal}
+              onClose={() => setShowLoginModal(false)}
+              auth={auth}
             />
             <AudioControls />
             <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
@@ -1389,6 +1412,13 @@ function App() {
               onUpdateGameState={handleUpdateGameState}
               onNewGame={handleNewGame}
               toast={toast}
+              auth={auth}
+              onOpenLogin={() => setShowLoginModal(true)}
+            />
+            <LoginModal
+              isOpen={showLoginModal}
+              onClose={() => setShowLoginModal(false)}
+              auth={auth}
             />
             <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
           </>

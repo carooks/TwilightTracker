@@ -2,9 +2,11 @@ import { useState } from 'react';
 
 interface ModeSelectionProps {
   onSelectMode: (mode: 'solo' | 'host' | 'join' | 'metrics') => void;
+  onOpenLogin?: () => void;
+  signedInLabel?: string | null;
 }
 
-export function ModeSelection({ onSelectMode }: ModeSelectionProps) {
+export function ModeSelection({ onSelectMode, onOpenLogin, signedInLabel }: ModeSelectionProps) {
   const [hoveredMode, setHoveredMode] = useState<string | null>(null);
 
   const modes = [
@@ -37,6 +39,25 @@ export function ModeSelection({ onSelectMode }: ModeSelectionProps) {
   return (
     <div className="mode-selection" role="main" aria-label="Mode selection">
       <div className="mode-selection__content">
+        {onOpenLogin && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              marginBottom: 12,
+            }}
+          >
+            <button
+              type="button"
+              onClick={onOpenLogin}
+              className="ns-button ns-button--ghost"
+              style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              title={signedInLabel ? 'Manage your account' : 'Sign in to save & claim legacy games'}
+            >
+              {signedInLabel ? `● ${signedInLabel}` : '○ Sign In'}
+            </button>
+          </div>
+        )}
         <div className="mode-selection__header" aria-hidden="true">
           <div className="mode-selection__title">Choose Mode</div>
         </div>
