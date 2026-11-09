@@ -40,7 +40,7 @@
 pip install Pillow
 
 # Run the script
-python remove_backgrounds.py
+python scripts/remove_backgrounds.py
 ```
 
 The script offers 3 methods:

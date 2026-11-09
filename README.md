@@ -62,7 +62,7 @@ A comprehensive game tracker for Twilight Imperium 4th Edition with **Jackbox.tv
   - Agenda: Magenta (#d946ef)
 - **Current Player Glow**: Active player row features colored border and glow effect
 - **Smooth Transitions**: Hover effects and animations throughout
-- **Asset Placeholders**: Ready for logo, starfield background, and phase/feature icons (see ASSETS.md)
+- **Asset Placeholders**: Ready for logo, starfield background, and phase/feature icons (see docs/ASSETS.md)
 
 ### 🎮 NEW: Multiplayer Mode (Jackbox.tv-style!)
 
@@ -116,7 +116,7 @@ A comprehensive game tracker for Twilight Imperium 4th Edition with **Jackbox.tv
    - Create account at [supabase.com](https://supabase.com)
    - Create a new project
    - Get your API credentials
-   - 📖 **Detailed setup:** [SUPABASE_SETUP.md](./SUPABASE_SETUP.md)
+   - 📖 **Detailed setup:** [SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md)
 
 2. **Environment Configuration**
    - Copy `.env.example` to `.env`
@@ -138,8 +138,8 @@ Open http://localhost:5173 and choose your mode:
 - **Host Game** - Creates multiplayer room (requires Supabase)
 - **Join Game** - Connect from any device (requires Supabase)
 
-📖 **First time setup:** [SUPABASE_SETUP.md](./SUPABASE_SETUP.md)
-📖 **Migration guide:** [MIGRATION_COMPLETE.md](./MIGRATION_COMPLETE.md)
+📖 **First time setup:** [SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md)
+📖 **Migration guide:** [MIGRATION_COMPLETE.md](./docs/MIGRATION_COMPLETE.md)
 
 ## 🎯 Game Modes
 
@@ -353,9 +353,9 @@ const API_URL = 'https://your-backend.com';
 
 ## 📚 Documentation
 
-- **[QUICKSTART.md](./QUICKSTART.md)** - Get started in 2 minutes
-- **[MULTIPLAYER.md](./MULTIPLAYER.md)** - Full multiplayer documentation
-- **[ASSETS.md](./ASSETS.md)** - Design assets and theme guide
+- **[QUICKSTART.md](./docs/QUICKSTART.md)** - Get started in 2 minutes
+- **[MULTIPLAYER.md](./docs/MULTIPLAYER.md)** - Full multiplayer documentation
+- **[ASSETS.md](./docs/ASSETS.md)** - Design assets and theme guide
 
 ## 🤝 Contributing
 

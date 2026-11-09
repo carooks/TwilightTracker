@@ -88,7 +88,7 @@ def remove_background_smart(image_path, output_path=None):
 
 def process_all_sprites():
     """Process all PNG files in public/ directory"""
-    public_dir = Path(__file__).parent / "public"
+    public_dir = Path(__file__).resolve().parent.parent / "public"
     
     if not public_dir.exists():
         print("❌ public/ directory not found!")

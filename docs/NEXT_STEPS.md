@@ -18,7 +18,7 @@
 1. Open your Supabase project: https://app.supabase.com/project/<your-project-ref>
 2. Click **SQL Editor** in the left sidebar
 3. Click **New Query**
-4. Copy the entire contents of `supabase-schema.sql` (currently open in your editor!)
+4. Copy the entire contents of `sql/supabase-schema.sql` (currently open in your editor!)
 5. Paste into the SQL editor
 6. Click **Run** or press Ctrl+Enter
 7. You should see: "Success. No rows returned"
@@ -106,4 +106,4 @@ After everything is working, you can safely remove:
 
 ---
 
-**Next step: Run the SQL schema from `supabase-schema.sql` in your Supabase SQL Editor!**
+**Next step: Run the SQL schema from `sql/supabase-schema.sql` in your Supabase SQL Editor!**

@@ -23,7 +23,7 @@ This guide will help you set up Supabase for your multiplayer Twilight Imperium 
 
 1. In your Supabase project dashboard, click on the **SQL Editor** icon in the left sidebar
 2. Click "New Query"
-3. Copy the entire contents of `supabase-schema.sql` from your project folder
+3. Copy the entire contents of `sql/supabase-schema.sql` from your project folder
 4. Paste it into the SQL editor
 5. Click "Run" (or press Cmd/Ctrl + Enter)
 6. You should see: "Success. No rows returned"

@@ -16,12 +16,12 @@ All connected players' screens update instantly via Supabase real-time subscript
 
 ### 1. Deploy Database Schema
 
-Run the SQL in `supabase-battles-schema.sql` in your Supabase SQL Editor:
+Run the SQL in `sql/supabase-battles-schema.sql` in your Supabase SQL Editor:
 
 1. Go to your Supabase project dashboard
 2. Click "SQL Editor" in the left sidebar
 3. Click "New Query"
-4. Copy the contents of `supabase-battles-schema.sql`
+4. Copy the contents of `sql/supabase-battles-schema.sql`
 5. Paste into the editor
 6. Click "Run"
 
@@ -110,7 +110,7 @@ Host Browser                    Supabase                Player Browser
 - `src/components/MultiplayerBattleSimulator.tsx` - Integrated sync
 - `src/components/BattlesPanel.tsx` - Pass roomId prop
 - `src/hooks/useSupabaseMultiplayer.ts` - Export roomId
-- `supabase-battles-schema.sql` - NEW: Database schema
+- `sql/supabase-battles-schema.sql` - NEW: Database schema
 
 ## Future Enhancements
 
