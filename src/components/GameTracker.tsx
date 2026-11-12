@@ -50,7 +50,7 @@ interface GameTrackerProps {
   };
 }
 
-type TabView = 'tracker' | 'battles' | 'analytics' | 'rounds' | 'data' | 'history';
+type TabView = 'tracker' | 'battles' | 'analytics' | 'rounds' | 'log' | 'data' | 'history';
 
 interface HistoryState {
   state: GameState;
@@ -940,7 +940,7 @@ export function GameTracker({
   }, [gameState.currentTurnStartTime]);
 
   // Tab navigation
-  const tabs: TabView[] = ['tracker', 'battles', 'analytics', 'rounds', 'history', 'data'];
+  const tabs: TabView[] = ['tracker', 'battles', 'analytics', 'rounds', 'log', 'history', 'data'];
   const handleNextTab = useCallback(() => {
     const currentIndex = tabs.indexOf(activeTab);
     const nextIndex = (currentIndex + 1) % tabs.length;
@@ -1140,76 +1140,82 @@ export function GameTracker({
             onPhaseChange={handlePhaseChange}
           />
         </div>
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
-          {/* Primary Actions */}
-          <button
-            onClick={handleNextRound}
-            className="ns-button ns-button--primary ns-glow"
-            style={{ fontSize: '0.95rem' }}
-          >
-            ▶ Next Round
-          </button>
-          
-          {/* Utilities */}
-          <button
-            onClick={() => {
-              setObjectiveLibraryContext({ playerId: null, mode: 'reveal' });
-              setShowObjectiveLibrary(true);
-            }}
-            className="ns-button"
-            style={{
-              background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.75), rgba(124, 58, 237, 0.85))',
-              borderColor: 'rgba(139, 92, 246, 0.9)',
-            }}
-          >
-            📜 Objectives
-          </button>
-          <button
-            onClick={() => setShowMetrics(!showMetrics)}
-            className="ns-button"
-          >
-            {showMetrics ? '👁️ Hide' : '📊'} Metrics
-          </button>
-          <button
-            onClick={handleUndo}
-            disabled={history.length === 0}
-            className="ns-button ns-button--ghost"
-          >
-            ↶ Undo ({history.length})
-          </button>
-          
-          {/* References */}
-          <button
-            onClick={() => setShowQuickRef(true)}
-            className="ns-button ns-button--ghost"
-          >
-            📚 F1
-          </button>
-          <button
-            onClick={() => setShowRulebook(true)}
-            className="ns-button ns-button--ghost"
-          >
-            📖 F2
-          </button>
-          
-          {/* Danger Zone */}
-          <div style={{ 
-            borderLeft: '1px solid var(--ns-border-subtle)', 
-            paddingLeft: '10px', 
-            marginLeft: '5px',
-            display: 'flex',
-            gap: '10px'
-          }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'stretch', minWidth: '320px' }}>
+          {/* Primary row: the two actions that change game state */}
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
+            <button
+              onClick={handleNextRound}
+              className="ns-button ns-button--primary ns-glow"
+              style={{ fontSize: '0.95rem' }}
+            >
+              ▶ Next Round
+            </button>
             <button
               onClick={() => setShowEndGameModal(true)}
               className="ns-button ns-button--warning"
-              style={{
-                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.85), rgba(245, 158, 11, 0.95))',
-                boxShadow: '0 0 20px rgba(251, 191, 36, 0.4)',
-              }}
             >
               🏁 End Game
             </button>
+          </div>
+
+          {/* Utilities row: non-destructive helpers, plus New Game behind a visual divider */}
+          <div
+            style={{
+              display: 'flex',
+              gap: '8px',
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
+              alignItems: 'center',
+              paddingTop: '10px',
+              borderTop: '1px solid var(--ns-border-subtle)',
+            }}
+          >
+            <button
+              onClick={() => {
+                setObjectiveLibraryContext({ playerId: null, mode: 'reveal' });
+                setShowObjectiveLibrary(true);
+              }}
+              className="ns-button"
+            >
+              📜 Objectives
+            </button>
+            <button
+              onClick={() => setShowMetrics(!showMetrics)}
+              className="ns-button"
+            >
+              {showMetrics ? '👁️ Hide' : '📊'} Metrics
+            </button>
+            <button
+              onClick={handleUndo}
+              disabled={history.length === 0}
+              className="ns-button ns-button--ghost"
+              title="Undo last action (Ctrl+Z)"
+            >
+              ↶ Undo ({history.length})
+            </button>
+            <button
+              onClick={() => setShowQuickRef(true)}
+              className="ns-button ns-button--ghost"
+              title="Quick Reference (F1)"
+            >
+              📚 Reference
+            </button>
+            <button
+              onClick={() => setShowRulebook(true)}
+              className="ns-button ns-button--ghost"
+              title="Rulebook (F2)"
+            >
+              📖 Rulebook
+            </button>
+            <span
+              aria-hidden="true"
+              style={{
+                width: '1px',
+                alignSelf: 'stretch',
+                background: 'var(--ns-border-subtle)',
+                margin: '0 4px',
+              }}
+            />
             {onOpenLogin && (
               <button
                 onClick={onOpenLogin}
@@ -1233,12 +1239,14 @@ export function GameTracker({
                 }
               }}
               className="ns-button ns-button--danger"
+              title="Discard the current game and return to mode selection"
             >
-              🔄 New
+              🔄 New Game
             </button>
           </div>
         </div>
       </div>
+
 
       {/* Objective Relay */}
       <div
@@ -1331,52 +1339,23 @@ export function GameTracker({
       </div>
 
       {/* Tab Navigation */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '12px',
-          marginBottom: '20px',
-          padding: '0.75rem',
-          background: 'linear-gradient(to right, rgba(15, 23, 42, 0.6), rgba(17, 24, 39, 0.6))',
-          borderRadius: 'var(--ns-radius-lg)',
-          border: '1px solid var(--ns-border-subtle)',
-          backdropFilter: 'blur(10px)',
-        }}
-      >
-        {(['tracker', 'battles', 'analytics', 'rounds', 'history', 'data'] as TabView[]).map((tab) => (
+      <div className="hud-tabs">
+        {([
+          { id: 'tracker', label: 'Play', hint: 'Turn tracker & phase controls' },
+          { id: 'battles', label: 'Battles', hint: 'Log and simulate battles' },
+          { id: 'analytics', label: 'Analytics', hint: 'Charts and time metrics' },
+          { id: 'rounds', label: 'Rounds', hint: 'Per-round summaries' },
+          { id: 'log', label: 'Log', hint: 'Full action history' },
+          { id: 'history', label: 'History', hint: 'Legacy games & claim your slots' },
+          { id: 'data', label: 'Save / Load', hint: 'Export / import game data' },
+        ] as { id: TabView; label: string; hint: string }[]).map(({ id: tab, label, hint }) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            style={{
-              padding: '0.5rem 1.25rem',
-              fontSize: '0.875rem',
-              fontWeight: activeTab === tab ? '600' : '500',
-              letterSpacing: '0.05em',
-              background: activeTab === tab 
-                ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.9), rgba(34, 211, 238, 0.9))'
-                : 'transparent',
-              color: activeTab === tab ? '#fdfdfd' : 'var(--ns-text-muted)',
-              border: activeTab === tab ? '1px solid rgba(248, 250, 252, 0.6)' : '1px solid transparent',
-              borderRadius: 'var(--ns-radius-pill)',
-              cursor: 'pointer',
-              textTransform: 'capitalize',
-              transition: 'all var(--ns-transition-med)',
-              boxShadow: activeTab === tab ? 'var(--ns-shadow-glow)' : 'none',
-            }}
-            onMouseEnter={(e) => {
-              if (activeTab !== tab) {
-                e.currentTarget.style.color = 'var(--ns-text-main)';
-                e.currentTarget.style.borderColor = 'var(--ns-border-bright)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (activeTab !== tab) {
-                e.currentTarget.style.color = 'var(--ns-text-muted)';
-                e.currentTarget.style.borderColor = 'transparent';
-              }
-            }}
+            title={hint}
+            className={`hud-tab${activeTab === tab ? ' hud-tab--active' : ''}`}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </div>
@@ -1420,44 +1399,7 @@ export function GameTracker({
             activePlayerId={getCurrentPlayer()?.id}
           />
 
-          {/* Action Log */}
-          <div
-            className="ns-panel"
-            style={{ marginBottom: '16px' }}
-          >
-            <h3 style={{ marginTop: 0, marginBottom: '10px' }}>Action Log</h3>
-            {history.length === 0 ? (
-              <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.9rem' }}>
-                No actions yet.
-              </div>
-            ) : (
-              <div style={{ maxHeight: '220px', overflow: 'auto' }}>
-                {history
-                  .slice()
-                  .reverse()
-                  .map((item, idx) => (
-                    <div
-                      key={`${item.timestamp}-${idx}`}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                        padding: '6px 0',
-                        borderBottom: '1px solid var(--ns-border-subtle)',
-                      }}
-                    >
-                      <div style={{ color: 'var(--ns-text-main)' }}>{item.action}</div>
-                      <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>
-                        {new Date(item.timestamp).toLocaleTimeString()}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
-
-          {/* Quick Stats Dashboard */}
-          <QuickStats gameState={gameState} />
+          {/* Quick Stats moved into the Metrics panel; Action Log moved into the Log tab. */}
 
           <PhaseChecklistPanel
             gameState={gameState}
@@ -1607,6 +1549,11 @@ export function GameTracker({
           }}
         >
           <h2 style={{ marginTop: 0, color: '#e5e7eb' }}>Game Metrics</h2>
+
+          {/* Quick Stats Dashboard */}
+          <div style={{ marginBottom: '16px' }}>
+            <QuickStats gameState={gameState} />
+          </div>
 
           {/* Host-only Server Metrics */}
           {roomCode && (
@@ -1853,6 +1800,62 @@ export function GameTracker({
 
       {/* Rounds Tab */}
       {activeTab === 'rounds' && <RoundSummaryPanel gameState={gameState} />}
+
+      {/* Log Tab */}
+      {activeTab === 'log' && (
+        <div className="ns-panel">
+          <div className="hud-label" style={{ marginBottom: '10px' }}>
+            // Action Log
+          </div>
+          <h3
+            style={{
+              marginTop: 0,
+              marginBottom: '14px',
+              fontFamily: 'var(--ns-font-mono)',
+              color: 'var(--ns-accent-cyan)',
+              letterSpacing: '0.14em',
+              fontSize: '1rem',
+            }}
+          >
+            Session History
+          </h3>
+          {history.length === 0 ? (
+            <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.9rem' }}>
+              No actions yet.
+            </div>
+          ) : (
+            <div style={{ maxHeight: '60vh', overflow: 'auto' }}>
+              {history
+                .slice()
+                .reverse()
+                .map((item, idx) => (
+                  <div
+                    key={`${item.timestamp}-${idx}`}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '8px 0',
+                      borderBottom: '1px solid var(--ns-border-subtle)',
+                    }}
+                  >
+                    <div style={{ color: 'var(--ns-text-main)' }}>{item.action}</div>
+                    <div
+                      style={{
+                        color: 'var(--ns-text-muted)',
+                        fontFamily: 'var(--ns-font-mono)',
+                        fontSize: '0.8rem',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {new Date(item.timestamp).toLocaleTimeString()}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Data Export/Import Tab */}
       {activeTab === 'data' && (

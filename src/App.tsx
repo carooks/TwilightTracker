@@ -624,8 +624,27 @@ function App() {
     if (saved) {
       setGameState(saved);
       setShowResumePrompt(false);
+      setAppMode('solo');
     }
   };
+
+  // Discard the saved solo game without navigating away from mode selection.
+  const handleDiscardResume = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    setShowResumePrompt(false);
+    delete (window as any).__savedGameState;
+  };
+
+  // Small preview of the saved game, shown as a card on the mode-selection screen.
+  const savedResumeState = showResumePrompt
+    ? ((window as any).__savedGameState as GameState | undefined)
+    : undefined;
+  const resumeInfo = savedResumeState
+    ? {
+        round: savedResumeState.currentRound ?? 1,
+        playerCount: savedResumeState.players?.length ?? 0,
+      }
+    : null;
 
   // Start new game (clearing saved data)
   const handleNewGame = () => {
@@ -1031,93 +1050,6 @@ function App() {
     };
   }, [appMode, gameState, multiplayer, toast]);
 
-  // Show resume prompt if we have a saved game
-  if (showResumePrompt) {
-    return (
-      <>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '100vh',
-            backgroundColor: '#050814',
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: '#0b1020',
-              border: '2px solid #374151',
-              padding: '40px',
-              borderRadius: '8px',
-              boxShadow: '0 0 30px rgba(0, 0, 0, 0.8)',
-              textAlign: 'center',
-              maxWidth: '500px',
-            }}
-          >
-            <h1 style={{ marginTop: 0, color: '#fbbf24', textShadow: '0 0 15px rgba(251, 191, 36, 0.3)' }}>
-              Twilight Imperium Game Tracker
-            </h1>
-            <p style={{ fontSize: '18px', marginBottom: '30px', color: '#9ca3af' }}>
-              A saved game was found. Would you like to resume or start a new game?
-            </p>
-            <button
-              onClick={handleResumeGame}
-              style={{
-                padding: '15px 30px',
-                fontSize: '18px',
-                marginRight: '15px',
-                cursor: 'pointer',
-                backgroundColor: '#10b981',
-                color: 'white',
-                border: 'none',
-                borderRadius: '5px',
-                fontWeight: '600',
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#059669';
-                e.currentTarget.style.boxShadow = '0 0 20px rgba(16, 185, 129, 0.5)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#10b981';
-                e.currentTarget.style.boxShadow = 'none';
-              }}
-            >
-              Resume Game
-            </button>
-            <button
-              onClick={handleNewGame}
-              style={{
-                padding: '15px 30px',
-                fontSize: '18px',
-                cursor: 'pointer',
-                backgroundColor: '#2563eb',
-                color: 'white',
-                border: 'none',
-                borderRadius: '5px',
-                fontWeight: '600',
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#1d4ed8';
-                e.currentTarget.style.boxShadow = '0 0 20px rgba(37, 99, 235, 0.5)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#2563eb';
-                e.currentTarget.style.boxShadow = 'none';
-              }}
-            >
-              Start New Game
-            </button>
-          </div>
-          <AudioControls />
-        </div>
-        <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
-      </>
-    );
-  }
-
   // Render based on app mode
   switch (appMode) {
     case 'selection':
@@ -1125,6 +1057,9 @@ function App() {
         <>
           <ModeSelection
             onSelectMode={handleSelectMode}
+            resumeInfo={resumeInfo}
+            onResume={resumeInfo ? handleResumeGame : undefined}
+            onDiscardResume={resumeInfo ? handleDiscardResume : undefined}
             onOpenLogin={() => setShowLoginModal(true)}
             signedInLabel={signedInLabel}
           />
