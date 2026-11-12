@@ -10,6 +10,8 @@ const PRESET_COLORS = [
   '#98D8C8', '#F7DC6F', '#BB8FCE', '#85C1E2'
 ];
 
+type FieldErrors = { name: boolean; faction: boolean }[];
+
 export function GameSetup({ onStartGame }: GameSetupProps) {
   const [playerCount, setPlayerCount] = useState(4);
   const [players, setPlayers] = useState(
@@ -19,6 +21,8 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
       color: PRESET_COLORS[i],
     }))
   );
+  const [errors, setErrors] = useState<FieldErrors>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handlePlayerCountChange = (count: number) => {
     setPlayerCount(count);
@@ -28,6 +32,8 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
       color: players[i]?.color || PRESET_COLORS[i],
     }));
     setPlayers(newPlayers);
+    // Trim error state to the new count so we don't leave stale entries around.
+    setErrors((prev) => prev.slice(0, count));
   };
 
   const handlePlayerChange = (
@@ -38,22 +44,40 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
     const newPlayers = [...players];
     newPlayers[index] = { ...newPlayers[index], [field]: value };
     setPlayers(newPlayers);
+
+    // Clear this field's error as soon as the user fixes it.
+    if (field !== 'color' && errors[index]?.[field]) {
+      setErrors((prev) => {
+        const next = [...prev];
+        next[index] = { ...next[index], [field]: false };
+        return next;
+      });
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    
-    // Basic validation
-    const allNamesValid = players.every(p => p.name.trim() !== '');
-    const allFactionsValid = players.every(p => p.faction.trim() !== '');
-    
-    if (!allNamesValid || !allFactionsValid) {
-      alert('Please fill in all player names and factions');
+
+    // Per-field validation so we can highlight offending inputs inline.
+    const nextErrors: FieldErrors = players.map((p) => ({
+      name: p.name.trim() === '',
+      faction: p.faction.trim() === '',
+    }));
+    const hasErrors = nextErrors.some((row) => row.name || row.faction);
+
+    if (hasErrors) {
+      setErrors(nextErrors);
+      setErrorMessage('Please fill in a name and faction for every player.');
       return;
     }
 
+    setErrors([]);
+    setErrorMessage(null);
     onStartGame({ playerCount, players });
   };
+
+  const fieldError = (index: number, field: 'name' | 'faction') =>
+    Boolean(errors[index]?.[field]);
 
   return (
     <div style={{ maxWidth: '800px', margin: '0 auto', padding: '20px' }}>
@@ -124,18 +148,26 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
                   type="text"
                   value={player.name}
                   onChange={(e) => handlePlayerChange(index, 'name', e.target.value)}
+                  aria-invalid={fieldError(index, 'name')}
                   style={{ 
                     padding: '8px', 
                     fontSize: '16px', 
                     width: '100%',
                     backgroundColor: '#111827',
                     color: '#e5e7eb',
-                    border: '1px solid #374151',
-                    borderRadius: '5px'
+                    border: `1px solid ${fieldError(index, 'name') ? '#ef4444' : '#374151'}`,
+                    borderRadius: '5px',
+                    outline: 'none',
+                    boxShadow: fieldError(index, 'name') ? '0 0 0 2px rgba(239, 68, 68, 0.25)' : 'none',
                   }}
                   placeholder="Enter player name"
                   required
                 />
+                {fieldError(index, 'name') && (
+                  <div style={{ color: '#f87171', fontSize: '12px', marginTop: '4px' }}>
+                    Name is required
+                  </div>
+                )}
               </div>
 
               <div style={{ marginBottom: '10px' }}>
@@ -146,18 +178,26 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
                   type="text"
                   value={player.faction}
                   onChange={(e) => handlePlayerChange(index, 'faction', e.target.value)}
+                  aria-invalid={fieldError(index, 'faction')}
                   style={{ 
                     padding: '8px', 
                     fontSize: '16px', 
                     width: '100%',
                     backgroundColor: '#111827',
                     color: '#e5e7eb',
-                    border: '1px solid #374151',
-                    borderRadius: '5px'
+                    border: `1px solid ${fieldError(index, 'faction') ? '#ef4444' : '#374151'}`,
+                    borderRadius: '5px',
+                    outline: 'none',
+                    boxShadow: fieldError(index, 'faction') ? '0 0 0 2px rgba(239, 68, 68, 0.25)' : 'none',
                   }}
                   placeholder="e.g., The Xxcha Kingdom"
                   required
                 />
+                {fieldError(index, 'faction') && (
+                  <div style={{ color: '#f87171', fontSize: '12px', marginTop: '4px' }}>
+                    Faction is required
+                  </div>
+                )}
               </div>
 
               <div>
@@ -181,6 +221,23 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
             </div>
           ))}
         </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            style={{
+              marginBottom: '15px',
+              padding: '12px 16px',
+              backgroundColor: 'rgba(239, 68, 68, 0.08)',
+              border: '1px solid rgba(239, 68, 68, 0.5)',
+              color: '#fca5a5',
+              borderRadius: '6px',
+              fontSize: '14px',
+            }}
+          >
+            {errorMessage}
+          </div>
+        )}
 
         <button
           type="submit"
