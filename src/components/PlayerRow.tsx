@@ -7,6 +7,7 @@ interface PlayerRowProps {
   onOpenObjectives: () => void;
   onSetCurrentPlayer: () => void;
   onAdjustVP: (amount: number) => void;
+  onShowFaction?: () => void;
 }
 
 export function PlayerRow({
@@ -15,6 +16,7 @@ export function PlayerRow({
   onOpenObjectives,
   onSetCurrentPlayer,
   onAdjustVP,
+  onShowFaction,
 }: PlayerRowProps) {
   const averageTurnTime = player.totalTurns > 0
     ? player.totalTimeMs / player.totalTurns
@@ -51,7 +53,28 @@ export function PlayerRow({
         )}
       </td>
       <td style={{ padding: '12px', borderBottom: '1px solid #374151', color: '#9ca3af' }}>
-        {player.faction}
+        {onShowFaction && player.faction ? (
+          <button
+            type="button"
+            onClick={onShowFaction}
+            title="Show faction card"
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              color: 'inherit',
+              font: 'inherit',
+              textAlign: 'left',
+              cursor: 'pointer',
+              textDecoration: 'underline dotted',
+              textUnderlineOffset: '3px',
+            }}
+          >
+            {player.faction}
+          </button>
+        ) : (
+          player.faction
+        )}
       </td>
       <td
         style={{

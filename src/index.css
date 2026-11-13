@@ -287,6 +287,7 @@ code {
 /* ===== PHASE BUTTONS ===== */
 .phase-buttons-container {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
   background: rgba(7, 19, 36, 0.7);
@@ -527,6 +528,9 @@ input::placeholder {
 /* ===== HUD TABS ===== */
 .hud-tabs {
   display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   gap: 0;
   padding: 0;
   background: transparent;
@@ -673,4 +677,92 @@ input::placeholder {
 .ns-text-pink,
 .ns-text-magenta {
   color: var(--ns-accent-magenta);
+}
+
+/* ===== PHONE LAYOUT ===== */
+.tracker-page {
+  padding: 20px;
+}
+
+.hud-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.hud-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .tracker-page {
+    padding: 10px;
+  }
+
+  .ns-panel {
+    padding: 14px;
+  }
+
+  .tracker-header__actions > div {
+    justify-content: flex-start !important;
+  }
+
+  .tracker-header__actions .ns-button {
+    flex: 1 1 auto;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+  }
+
+  .phase-buttons-container .phase-button {
+    flex: 1 1 40%;
+  }
+
+  .hud-tab {
+    padding: 0.55rem 0.9rem;
+  }
+
+  /* Wide stat tables scroll inside their panel instead of stretching the page */
+  .ns-panel:has(> .ns-table) {
+    padding: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .tracker-header__actions span[aria-hidden='true'] {
+    display: none;
+  }
+}
+
+/* Rules reference: list beside detail on wide screens, one at a time on phones. */
+.rulebook__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) 1fr;
+  gap: 12px;
+}
+.rulebook__back {
+  display: none;
+}
+@media (max-width: 760px) {
+  .rulebook__body {
+    grid-template-columns: 1fr;
+  }
+  .rulebook__body--detail .rulebook__list,
+  .rulebook__body:not(.rulebook__body--detail) .rulebook__detail {
+    display: none;
+  }
+  .rulebook__back {
+    display: inline-block;
+  }
+}
+.rulebook__search {
+  order: 1;
+  flex: 0 1 420px;
+}
+@media (max-width: 760px) {
+  .rulebook__search {
+    order: 3;
+    flex: 1 1 100%;
+  }
 }

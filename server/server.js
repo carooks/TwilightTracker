@@ -1,7 +1,7 @@
 import express from 'express';
 import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 import cors from 'cors';
 import { getSupabaseAdminClient, getSupabaseAdminConfigError } from './lib/supabaseAdmin.js';
 

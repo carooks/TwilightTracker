@@ -16,7 +16,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install (root)
@@ -24,6 +24,9 @@ jobs:
 
       - name: Build (root)
         run: npm run build
+
+      - name: Test (root)
+        run: npm test
 
       - name: Install (server)
         working-directory: server

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Battle, Player } from '../types';
 import { BattleForm } from './BattleForm';
 import { BattleDetailView } from './BattleDetailView';
-import { BattleSimulator } from './BattleSimulator';
+import { OddsCalculator } from './OddsCalculator';
 import { MultiplayerBattleSimulator } from './MultiplayerBattleSimulator';
 import { GroundCombatSimulator } from './GroundCombatSimulator';
 
@@ -120,7 +120,7 @@ export function BattlesPanel({
             marginBottom: '-2px',
           }}
         >
-          ⚔️ Solo Simulator
+          📈 Battle Odds
         </button>
         <button
           onClick={() => setActiveView('multiplayer')}
@@ -159,7 +159,7 @@ export function BattlesPanel({
       </div>
 
       {/* Show Battle Simulator */}
-      {activeView === 'simulator' && <BattleSimulator />}
+      {activeView === 'simulator' && <OddsCalculator />}
 
       {/* Show Multiplayer Battle */}
       {activeView === 'multiplayer' && (
