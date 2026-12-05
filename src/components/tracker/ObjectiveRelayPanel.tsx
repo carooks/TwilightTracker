@@ -15,6 +15,8 @@ export function ObjectiveRelayPanel({
   handleApproveObjectiveRequest,
   handleRejectObjectiveRequest,
 }: ObjectiveRelayPanelProps) {
+  // Nothing revealed and nothing waiting: keep the play screen clear.
+  if (!(objectiveRelay.revealedObjectives?.length) && !pendingObjectiveRequests.length) return null;
   return (
     <>
       <div

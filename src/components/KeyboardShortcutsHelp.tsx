@@ -1,118 +1,52 @@
-import { useState } from 'react';
+interface KeyboardShortcutsHelpProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
 
-export function KeyboardShortcutsHelp() {
-  const [isVisible, setIsVisible] = useState(false);
+const SHORTCUTS = [
+  { key: 'Space', action: 'Start / end turn' },
+  { key: 'Tab  →', action: 'Next tab' },
+  { key: 'Shift+Tab  ←', action: 'Previous tab' },
+  { key: 'R', action: 'Next round' },
+  { key: 'M', action: 'Toggle metrics' },
+  { key: 'Ctrl+Z', action: 'Undo' },
+  { key: 'F1', action: 'Quick reference' },
+  { key: 'F2', action: 'Full rulebook' },
+];
 
-  const shortcuts = [
-    { key: 'Space', action: 'Start/End Turn' },
-    { key: 'Tab / →', action: 'Next Tab' },
-    { key: 'Shift+Tab / ←', action: 'Previous Tab' },
-    { key: 'R', action: 'Next Round' },
-    { key: 'M', action: 'Toggle Metrics' },
-    { key: 'Ctrl+Z', action: 'Undo' },
-    { key: 'F1', action: 'Quick Reference' },
-    { key: 'F2', action: 'Full Rulebook' },
-  ];
-
+/** Keyboard controls card, opened from the game menu. */
+export function KeyboardShortcutsHelp({ isOpen, onClose }: KeyboardShortcutsHelpProps) {
+  if (!isOpen) return null;
   return (
-    <>
-      {/* Help Button */}
-      <button
-        onClick={() => setIsVisible(!isVisible)}
-        style={{
-          position: 'fixed',
-          bottom: '20px',
-          right: '20px',
-          width: '50px',
-          height: '50px',
-          borderRadius: '50%',
-          backgroundColor: '#2563eb',
-          color: 'white',
-          border: '2px solid #1d4ed8',
-          fontSize: '24px',
-          fontWeight: 'bold',
-          cursor: 'pointer',
-          boxShadow: '0 4px 12px rgba(37, 99, 235, 0.5)',
-          transition: 'all 0.2s',
-          zIndex: 9998,
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.transform = 'scale(1.1)';
-          e.currentTarget.style.boxShadow = '0 6px 16px rgba(37, 99, 235, 0.7)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.transform = 'scale(1)';
-          e.currentTarget.style.boxShadow = '0 4px 12px rgba(37, 99, 235, 0.5)';
-        }}
-      >
-        ?
-      </button>
-
-      {/* Shortcuts Overlay */}
-      {isVisible && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: '80px',
-            right: '20px',
-            backgroundColor: '#0b1020',
-            border: '2px solid #374151',
-            borderRadius: '8px',
-            padding: '20px',
-            boxShadow: '0 0 30px rgba(0, 0, 0, 0.8)',
-            zIndex: 9998,
-            minWidth: '280px',
-          }}
-        >
-          <h3 style={{ margin: '0 0 15px 0', color: '#fbbf24', fontSize: '18px' }}>
-            ⌨️ Keyboard Shortcuts
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {shortcuts.map((shortcut, index) => (
-              <div
-                key={index}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '15px',
-                }}
-              >
-                <kbd
-                  style={{
-                    backgroundColor: '#111827',
-                    border: '1px solid #374151',
-                    borderRadius: '4px',
-                    padding: '4px 8px',
-                    fontSize: '12px',
-                    fontFamily: 'monospace',
-                    color: '#06b6d4',
-                    fontWeight: 'bold',
-                    minWidth: '80px',
-                    textAlign: 'center',
-                  }}
-                >
-                  {shortcut.key}
-                </kbd>
-                <span style={{ color: '#9ca3af', fontSize: '14px', flex: 1 }}>
-                  {shortcut.action}
-                </span>
-              </div>
-            ))}
+    <div
+      className="pause-menu"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard shortcuts"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="pause-menu__panel" style={{ maxWidth: 420 }}>
+        <div className="pause-menu__head">
+          <div>
+            <div className="hud-label">Controls</div>
+            <h2>Keyboard</h2>
           </div>
-          <div
-            style={{
-              marginTop: '15px',
-              paddingTop: '15px',
-              borderTop: '1px solid #374151',
-              color: '#6b7280',
-              fontSize: '12px',
-            }}
-          >
-            Shortcuts only work on Tracker tab
-          </div>
+          <button className="ns-button ns-button--ghost ns-button--icon" onClick={onClose} aria-label="Close" data-sfx="back">
+            ✕
+          </button>
         </div>
-      )}
-    </>
+        <div style={{ display: 'grid', gap: 10 }}>
+          {SHORTCUTS.map((s) => (
+            <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <kbd className="keycap">{s.key}</kbd>
+              <span style={{ color: 'var(--ns-text-muted)' }}>{s.action}</span>
+            </div>
+          ))}
+        </div>
+        <p style={{ color: 'var(--ns-text-dim)', fontSize: '0.8rem', margin: '16px 0 0' }}>Shortcuts work on the Play tab.</p>
+      </div>
+    </div>
   );
 }

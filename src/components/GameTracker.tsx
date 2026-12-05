@@ -9,6 +9,8 @@ import { useControllerBindings } from '../hooks/useControllerBindings';
 import { ObjectivesModal } from './ObjectivesModal';
 import { lazyNamed, LoadingPanel, Suspense } from '../lib/lazyNamed';
 import { TrackerHeader } from './tracker/TrackerHeader';
+import { TurnConsole } from './tracker/TurnConsole';
+import { GameEventBanner } from './game/GameEventBanner';
 import { ObjectiveRelayPanel } from './tracker/ObjectiveRelayPanel';
 import { GameMetricsPanel } from './tracker/GameMetricsPanel';
 import { PlayersTable } from './tracker/PlayersTable';
@@ -93,6 +95,7 @@ export function GameTracker({
   const [showRulebook, setShowRulebook] = useState(false);
   const [showQuickRef, setShowQuickRef] = useState(false);
   const [showEndGameModal, setShowEndGameModal] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [victoryPlayerId, setVictoryPlayerId] = useState<string | null>(null);
 
   // Announce the win once when someone reaches the target; clear it if their points drop back.
@@ -208,7 +211,6 @@ export function GameTracker({
         : {}),
     });
 
-    toast.info(`Phase changed to ${newPhase}`);
   }, [gameState.currentPhase, gameState.phaseStartTime, gameState.timeByPhase, onUpdateGameState, saveToHistory, toast]);
 
   // Start a player's turn
@@ -219,14 +221,11 @@ export function GameTracker({
       currentTurnStartTime: Date.now(),
     });
 
-    toast.success(`${currentPlayer.name}'s turn started`);
   }, [currentPlayer.name, onUpdateGameState, saveToHistory, toast]);
 
   // End current player's turn and advance to next player
   const handleEndTurn = () => {
     if (!gameState.currentTurnStartTime) return;
-
-    audio.play('turn-change', { volume: 0.6 });
 
     const now = Date.now();
     const turnDuration = now - gameState.currentTurnStartTime;
@@ -283,16 +282,6 @@ export function GameTracker({
       nextPlayerIndex = (gameState.currentPlayerIndex + 1) % gameState.players.length;
     }
 
-    // Get next player name for toast
-    let nextPlayerName = 'Unknown';
-    if (gameState.currentPhase === 'Action' && gameState.turnOrder.length > 0) {
-      const nextPlayerId = gameState.turnOrder[nextPlayerIndex];
-      const nextPlayerData = updatedPlayers.find(p => p.id === nextPlayerId);
-      nextPlayerName = nextPlayerData?.name || 'Unknown';
-    } else {
-      nextPlayerName = gameState.players[nextPlayerIndex]?.name || 'Unknown';
-    }
-
     saveToHistory('End turn');
 
     onUpdateGameState({
@@ -311,8 +300,6 @@ export function GameTracker({
       toast.warning(`That was a long turn! (${formatTime(turnDuration)})`);
     } else if (gameState.currentPhase === 'Action' && allPlayersPassed(updatedPlayers)) {
       toast.info(`${currentPlayerData.name}'s turn ended. All players have passed!`);
-    } else {
-      toast.success(`${currentPlayerData.name}'s turn ended. ${nextPlayerName} is up!`);
     }
   };
 
@@ -360,7 +347,6 @@ export function GameTracker({
       ],
     });
 
-    toast.info(`Round ${gameState.currentRound + 1} started!`);
   }, [gameState.currentRound, gameState.players, gameState.vpHistory, onUpdateGameState, saveToHistory, toast]);
 
   // ===== PHASE FLOW HANDLERS =====
@@ -413,7 +399,6 @@ export function GameTracker({
         : {}),
     });
 
-    toast.success('Action Phase started! Turn order determined by strategy cards.');
   }, [gameState, onUpdateGameState, saveToHistory, toast]);
 
   // ============================================================================
@@ -522,6 +507,7 @@ export function GameTracker({
 
   // Player passes in Action Phase
   const handlePass = useCallback(() => {
+    audio.play('pass');
     const updatedPlayers = gameState.players.map(p =>
       p.id === currentPlayer.id ? { ...p, hasPassed: true } : p
     );
@@ -584,7 +570,7 @@ export function GameTracker({
 
       toast.warning(`${currentPlayer.name} has passed!`);
     }
-  }, [gameState, currentPlayer, onUpdateGameState, saveToHistory, toast]);
+  }, [gameState, currentPlayer, onUpdateGameState, saveToHistory, toast, audio]);
 
   // ============================================================================
   // HARDWARE CONTROLLER INTEGRATION
@@ -689,7 +675,6 @@ export function GameTracker({
     handlePhaseChange('Status');
     onUpdateGameState({ currentTurnStartTime: null });
     
-    toast.success('Status Phase started!');
   }, [gameState.players, saveToHistory, handlePhaseChange, onUpdateGameState, toast]);
 
   // Toggle Mecatol Rex / Custodians
@@ -719,7 +704,6 @@ export function GameTracker({
     saveToHistory('Proceed to Agenda Phase');
     handlePhaseChange('Agenda');
     
-    toast.success('Agenda Phase started!');
   }, [gameState.agendaUnlocked, saveToHistory, handlePhaseChange, toast]);
 
   // Add agenda
@@ -777,7 +761,6 @@ export function GameTracker({
       ],
     });
 
-    toast.info(`Round ${gameState.currentRound + 1} started!`);
   }, [gameState, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
 
   // Start next round from Status Phase (skip Agenda)
@@ -811,7 +794,6 @@ export function GameTracker({
       ],
     });
 
-    toast.info(`Round ${gameState.currentRound + 1} started!`);
   }, [gameState, onUpdateGameState, saveToHistory, handlePhaseChange, toast]);
 
   // Handle objective selection from library
@@ -927,7 +909,6 @@ export function GameTracker({
         vpHistory: updatedVPHistory,
       });
 
-      toast.info(`${player.name}: ${player.victoryPoints} → ${newVP} VP`);
     }
   }, [gameState.players, gameState.vpHistory, gameState.currentRound, onUpdateGameState, saveToHistory, toast]);
 
@@ -964,14 +945,12 @@ export function GameTracker({
     const currentIndex = tabs.indexOf(activeTab);
     const nextIndex = (currentIndex + 1) % tabs.length;
     setActiveTab(tabs[nextIndex]);
-    toast.info(`Switched to ${tabs[nextIndex]} tab`);
   }, [activeTab, toast]);
 
   const handlePrevTab = useCallback(() => {
     const currentIndex = tabs.indexOf(activeTab);
     const prevIndex = (currentIndex - 1 + tabs.length) % tabs.length;
     setActiveTab(tabs[prevIndex]);
-    toast.info(`Switched to ${tabs[prevIndex]} tab`);
   }, [activeTab, toast]);
 
   // Keyboard shortcuts
@@ -1066,7 +1045,9 @@ export function GameTracker({
         handleNextRound={handleNextRound}
         handleUndo={handleUndo}
         handlePhaseChange={handlePhaseChange}
+        onShowShortcuts={() => setShowShortcuts(true)}
       />
+      <GameEventBanner gameState={gameState} activePlayer={currentPlayer} />
       {/* Objective Relay */}
       <ObjectiveRelayPanel
         gameState={gameState}
@@ -1121,32 +1102,6 @@ export function GameTracker({
             />
           )}
 
-          {/* Hardware Controller Panel */}
-          <HardwareControllerPanel
-            players={gameState.players}
-            controllerBindings={controllerBindings}
-            onBindController={handleBindController}
-            hardwareEnabled={hardwareEnabled}
-            onToggleHardware={setHardwareEnabled}
-            hardwareStatus={hardwareStatus}
-            hardwareError={hardwareError}
-            tableCode={controllerTableCode}
-            onTableCodeChange={handleTableCodeChange}
-            lastPress={lastControllerPress}
-            onTestPress={sendTestPress}
-            onExportBindings={controllerBindingsHook.exportBindings}
-            onImportBindings={controllerBindingsHook.importBindings}
-            onClearBindings={controllerBindingsHook.clearBindings}
-            activePlayerId={getCurrentPlayer()?.id}
-          />
-
-          {/* Quick Stats moved into the Metrics panel; Action Log moved into the Log tab. */}
-
-          <PhaseChecklistPanel
-            gameState={gameState}
-            onUpdateGameState={onUpdateGameState}
-          />
-
           {/* Phase-Specific Panels */}
           
           {/* STRATEGY PHASE PANEL */}
@@ -1163,98 +1118,21 @@ export function GameTracker({
           {/* ACTION PHASE PANEL */}
           {gameState.currentPhase === 'Action' && (
             <>
-              {/* Turn Controls */}
-              <div
-                className="ns-panel"
-                style={{
-                  marginBottom: '20px',
-                  border: `2px solid ${currentPlayer.color}`,
-                  boxShadow: `var(--ns-shadow-panel), 0 0 25px ${currentPlayer.color}60`,
+              <TurnConsole
+                player={currentPlayer}
+                turnRunning={Boolean(gameState.currentTurnStartTime)}
+                turnTimeMs={currentTurnTimeMs}
+                allPassed={allPlayersPassed(gameState.players)}
+                passedCount={gameState.players.filter((p) => p.hasPassed).length}
+                playerCount={gameState.players.length}
+                onStartTurn={() => {
+                  audio.play('confirm', { volume: 0.7 });
+                  handleStartTurn();
                 }}
-              >
-                <h2 style={{ 
-                  marginTop: 0,
-                  color: 'var(--ns-text-main)',
-                  fontSize: '1.4rem',
-                  fontWeight: '600',
-                  letterSpacing: '0.02em'
-                }}>
-                  Current Player: <span style={{ color: currentPlayer.color, textShadow: `0 0 12px ${currentPlayer.color}80` }}>{currentPlayer.name}</span> <span style={{ color: 'var(--ns-text-muted)', fontSize: '1rem' }}>({currentPlayer.faction})</span>
-                  {currentPlayer.hasPassed && <span style={{ color: 'var(--ns-accent-gold)', marginLeft: '10px', fontSize: '0.9rem' }}>✓ PASSED</span>}
-                </h2>
-                <div style={{ fontSize: '24px', marginBottom: '15px', color: '#e5e7eb' }}>
-                  {gameState.currentTurnStartTime ? (
-                    <>
-                      <strong style={{ color: '#fbbf24' }}>Turn Time:</strong> {formatTime(currentTurnTimeMs)}
-                    </>
-                  ) : (
-                    <span style={{ color: '#6b7280' }}>Turn not started</span>
-                  )}
-                </div>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                  {!gameState.currentTurnStartTime ? (
-                    <button
-                      onClick={handleStartTurn}
-                      disabled={currentPlayer.hasPassed}
-                      className="ns-button ns-button--success"
-                      style={{ padding: '15px 30px', fontSize: '18px' }}
-                    >
-                      ▶ Start Turn
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        onClick={handleEndTurn}
-                        className="ns-button ns-button--danger"
-                        style={{ padding: '15px 30px', fontSize: '18px' }}
-                      >
-                        ■ End Turn
-                      </button>
-                      <button
-                        onClick={handlePass}
-                        disabled={currentPlayer.hasPassed}
-                        className="ns-button ns-button--warning"
-                        style={{ padding: '15px 30px', fontSize: '18px' }}
-                      >
-                        ⏸ Pass
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                {/* Show proceed button when all passed */}
-                {allPlayersPassed(gameState.players) && (
-                  <div style={{ marginTop: '20px', padding: '15px', backgroundColor: '#1e3a8a', borderRadius: '8px' }}>
-                    <p style={{ margin: '0 0 10px 0', fontSize: '16px', color: '#93c5fd' }}>
-                      All players have passed!
-                    </p>
-                    <button
-                      onClick={handleProceedToStatus}
-                      style={{
-                        padding: '12px 24px',
-                        fontSize: '16px',
-                        cursor: 'pointer',
-                        backgroundColor: '#2563eb',
-                        color: 'white',
-                        border: 'none',
-                        borderRadius: '5px',
-                        fontWeight: '600',
-                        transition: 'all 0.2s',
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.backgroundColor = '#1d4ed8';
-                        e.currentTarget.style.boxShadow = '0 0 20px rgba(37, 99, 235, 0.5)';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.backgroundColor = '#2563eb';
-                        e.currentTarget.style.boxShadow = 'none';
-                      }}
-                    >
-                      Proceed to Status Phase →
-                    </button>
-                  </div>
-                )}
-              </div>
+                onEndTurn={handleEndTurn}
+                onPass={handlePass}
+                onProceedToStatus={handleProceedToStatus}
+              />
               <details className="ns-panel" style={{ padding: '12px 16px', marginBottom: '16px' }}>
                 <summary style={{ cursor: 'pointer', color: '#fbbf24', fontWeight: 600 }}>Strategy card text</summary>
                 <div style={{ marginTop: '12px' }}>
@@ -1310,6 +1188,30 @@ export function GameTracker({
         vpTarget={vpTarget(gameState)}
         onChangeVpTarget={(target) => onUpdateGameState({ vpTarget: target, victoryAnnounced: null })}
       />
+          {/* Hardware Controller Panel */}
+          <HardwareControllerPanel
+            players={gameState.players}
+            controllerBindings={controllerBindings}
+            onBindController={handleBindController}
+            hardwareEnabled={hardwareEnabled}
+            onToggleHardware={setHardwareEnabled}
+            hardwareStatus={hardwareStatus}
+            hardwareError={hardwareError}
+            tableCode={controllerTableCode}
+            onTableCodeChange={handleTableCodeChange}
+            lastPress={lastControllerPress}
+            onTestPress={sendTestPress}
+            onExportBindings={controllerBindingsHook.exportBindings}
+            onImportBindings={controllerBindingsHook.importBindings}
+            onClearBindings={controllerBindingsHook.clearBindings}
+            activePlayerId={getCurrentPlayer()?.id}
+          />
+
+          <PhaseChecklistPanel
+            gameState={gameState}
+            onUpdateGameState={onUpdateGameState}
+          />
+
           {gameState.currentPhase !== 'Agenda' && (
             <div style={{ marginTop: '16px' }}>
               <LawsInPlay agendas={gameState.agendas} onRepeal={handleRepealLaw} hideWhenEmpty />
@@ -1396,7 +1298,7 @@ export function GameTracker({
       )}
 
       {/* Keyboard Shortcuts Help (only on Tracker tab) */}
-      {activeTab === 'tracker' && <KeyboardShortcutsHelp />}
+      <KeyboardShortcutsHelp isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
       {/* Quick Reference Card */}
       <QuickReferenceCard isOpen={showQuickRef} onClose={() => setShowQuickRef(false)} />

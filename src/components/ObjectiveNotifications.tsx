@@ -21,8 +21,9 @@ export function ObjectiveNotifications({
   // Check for scorable objectives
   useEffect(() => {
     if (gameState.currentPhase !== 'Status') {
-      setNotifications([]);
-      setDismissed(new Set());
+      // Keep the same objects when already empty so this effect doesn't loop.
+      setNotifications((prev) => (prev.length ? [] : prev));
+      setDismissed((prev) => (prev.size ? new Set() : prev));
       return;
     }
 
@@ -34,11 +35,12 @@ export function ObjectiveNotifications({
     );
 
     // Play sound if new notifications appeared
-    if (newNotifications.length > notifications.length) {
-      audio.play('objective-scored', { volume: 0.5 });
-    }
-
-    setNotifications(newNotifications);
+    setNotifications((prev) => {
+      if (newNotifications.length > prev.length) {
+        audio.play('notify', { volume: 0.5 });
+      }
+      return JSON.stringify(prev) === JSON.stringify(newNotifications) ? prev : newNotifications;
+    });
   }, [player, gameState, dismissed, audio]);
 
   const handleDismiss = (objectiveId: string) => {

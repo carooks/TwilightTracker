@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import type { GameState, Phase, Player } from '../../types';
 import type { AuthState } from '../../hooks/useSupabaseAuth';
-import { PhaseSelector } from '../PhaseSelector';
 import { formatTime } from '../../hooks/useGameTimer';
+import { SoundToggle } from '../game/SoundToggle';
+import { playSfx } from '../../lib/sfx';
 
 export interface TrackerHeaderProps {
   gameState: GameState;
@@ -22,7 +24,15 @@ export interface TrackerHeaderProps {
   handleNextRound: () => void;
   handleUndo: () => void;
   handlePhaseChange: (phase: Phase) => void;
+  onShowShortcuts?: () => void;
 }
+
+export const PHASES: { id: Phase; label: string; icon: string }[] = [
+  { id: 'Strategy', label: 'Strategy', icon: '♜' },
+  { id: 'Action', label: 'Action', icon: '⚔' },
+  { id: 'Status', label: 'Status', icon: '◎' },
+  { id: 'Agenda', label: 'Agenda', icon: '⚖' },
+];
 
 export function TrackerHeader({
   gameState,
@@ -43,197 +53,194 @@ export function TrackerHeader({
   handleNextRound,
   handleUndo,
   handlePhaseChange,
+  onShowShortcuts,
 }: TrackerHeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const phaseIndex = PHASES.findIndex((p) => p.id === gameState.currentPhase);
+  const paused = !gameState.isGameActive;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        playSfx('back');
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+
+  const menuAction = (fn: () => void) => () => {
+    setMenuOpen(false);
+    fn();
+  };
+
+  const signedIn = auth?.user ? auth.profile?.display_name ?? auth.user.email : null;
+
   return (
     <>
-      <div
-        className="ns-panel ns-fade-in tracker-header"
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '16px',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '20px',
-        }}
->
-        <div style={{ minWidth: 0, maxWidth: '100%' }}>
-          <img 
-            src="/9224dbde-3065-4484-8d40-f953c290859f.png" 
-            alt="Nightfall Sovereigns" 
-            style={{ 
-              height: '60px', 
-              marginBottom: '10px',
-              filter: 'drop-shadow(0 0 15px rgba(251, 191, 36, 0.3))'
-            }} 
-          />
-          <div style={{ fontSize: '18px', marginBottom: '10px', color: '#e5e7eb' }}>
-            <strong>Round:</strong> {gameState.currentRound} |{' '}
-            <strong>Total Time:</strong> {formatTime(totalGameTimeMs)}
-          </div>
+      <header className="hud" aria-label="Game status">
+        <div className="hud__round" aria-label={`Round ${gameState.currentRound}`}>
+          <span className="hud__round-label">Round</span>
+          <span className="hud__round-num" key={gameState.currentRound}>
+            {gameState.currentRound}
+          </span>
+        </div>
 
-          <div style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '10px',
-            alignItems: 'center',
-            marginBottom: '10px',
-            color: '#e5e7eb',
-          }}>
-            <div style={{ fontSize: '14px' }}>
-              <strong>Speaker:</strong>{' '}
-              <span style={{ color: speakerPlayer?.color || '#9ca3af' }}>
-                {speakerPlayer ? speakerPlayer.name : '—'}
+        <nav className="phase-track" aria-label="Phase">
+          {PHASES.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`phase-node${i === phaseIndex ? ' is-current' : ''}${i < phaseIndex ? ' is-done' : ''}`}
+              style={{ ['--phase' as string]: `var(--phase-${p.id.toLowerCase()})` }}
+              onClick={() => handlePhaseChange(p.id)}
+              aria-current={i === phaseIndex ? 'step' : undefined}
+              title={`Go to ${p.label} phase`}
+            >
+              <span className="phase-node__dot" aria-hidden="true">
+                {p.icon}
               </span>
-            </div>
+              <span className="phase-node__label">{p.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="hud__info">
+          <div className={`hud__clock${paused ? ' is-paused' : ''}`} title={paused ? 'Game clock paused' : 'Game clock'}>
+            <span className="hud__clock-label">{paused ? 'Paused' : 'Game Time'}</span>
+            <span className="hud__clock-time">{formatTime(totalGameTimeMs)}</span>
+          </div>
+          <label className="hud__speaker" title="Speaker token">
+            <span className="hud__speaker-icon" aria-hidden="true">♛</span>
+            <span className="sr-only">Speaker</span>
             <select
               value={gameState.speakerPlayerId ?? ''}
-              onChange={(e) => {
-                const next = e.target.value;
-                onUpdateGameState({ speakerPlayerId: next ? next : null });
-              }}
-              style={{
-                backgroundColor: '#0b1020',
-                color: '#e5e7eb',
-                border: '1px solid var(--ns-border-subtle)',
-                borderRadius: '8px',
-                padding: '8px 10px',
-                fontSize: '14px',
-                cursor: 'pointer',
-              }}
+              onChange={(e) => onUpdateGameState({ speakerPlayerId: e.target.value || null })}
               aria-label="Set speaker"
+              style={{ color: speakerPlayer?.color }}
             >
-              <option value="">— No speaker —</option>
+              <option value="">No speaker</option>
               {gameState.players.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))}
             </select>
-            <button
-              onClick={() => onUpdateGameState({ speakerPlayerId: null })}
-              className="ns-button ns-button--ghost"
-              style={{ padding: '8px 10px', fontSize: '0.875rem' }}
-              disabled={!gameState.speakerPlayerId}
-              title="Clear speaker"
-            >
-              Clear
-            </button>
-          </div>
-
-          <PhaseSelector
-            currentPhase={gameState.currentPhase}
-            onPhaseChange={handlePhaseChange}
-          />
+          </label>
         </div>
-        <div className="tracker-header__actions" style={{ display: 'flex', flexDirection: 'column', gap: '10px', alignItems: 'stretch', flex: '1 1 320px', maxWidth: '100%' }}>
-          {/* Primary row: the two actions that change game state */}
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
-            <button
-              onClick={handleNextRound}
-              className="ns-button ns-button--primary ns-glow"
-              style={{ fontSize: '0.95rem' }}
-            >
-              ▶ Next Round
-            </button>
-            <button
-              onClick={() => setShowEndGameModal(true)}
-              className="ns-button ns-button--warning"
-            >
-              🏁 End Game
-            </button>
-          </div>
 
-          {/* Utilities row: non-destructive helpers, plus New Game behind a visual divider */}
-          <div
-            style={{
-              display: 'flex',
-              gap: '8px',
-              flexWrap: 'wrap',
-              justifyContent: 'flex-end',
-              alignItems: 'center',
-              paddingTop: '10px',
-              borderTop: '1px solid var(--ns-border-subtle)',
+        <div className="hud__actions">
+          <button onClick={handleNextRound} className="ns-button ns-button--primary" title="Advance to the next round (R)">
+            Next Round ▶
+          </button>
+          <button onClick={() => setShowEndGameModal(true)} className="ns-button ns-button--warning" title="Finish the game and hand out awards">
+            End Game
+          </button>
+          <SoundToggle />
+          <button
+            className="ns-button ns-button--icon hud__menu-btn"
+            onClick={() => {
+              playSfx('confirm', 0.6);
+              setMenuOpen(true);
             }}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            data-sfx="none"
+            title="Menu"
           >
-            <button
-              onClick={() => {
-                setObjectiveLibraryContext({ playerId: null, mode: 'reveal' });
-                setShowObjectiveLibrary(true);
-              }}
-              className="ns-button"
-            >
-              📜 Objectives
-            </button>
-            <button
-              onClick={() => setShowMetrics(!showMetrics)}
-              className="ns-button"
-            >
-              {showMetrics ? '👁️ Hide' : '📊'} Metrics
-            </button>
-            <button
-              onClick={handleUndo}
-              disabled={history.length === 0}
-              className="ns-button ns-button--ghost"
-              title="Undo last action (Ctrl+Z)"
-            >
-              ↶ Undo ({history.length})
-            </button>
-            <button
-              onClick={() => setShowQuickRef(true)}
-              className="ns-button ns-button--ghost"
-              title="Quick Reference (F1)"
-            >
-              📚 Reference
-            </button>
-            <button
-              onClick={() => setShowRulebook(true)}
-              className="ns-button ns-button--ghost"
-              title="Rulebook (F2)"
-            >
-              📖 Rulebook
-            </button>
-            <span
-              aria-hidden="true"
-              style={{
-                width: '1px',
-                alignSelf: 'stretch',
-                background: 'var(--ns-border-subtle)',
-                margin: '0 4px',
-              }}
-            />
-            {onOpenLogin && (
-              <button
-                onClick={onOpenLogin}
-                className="ns-button ns-button--ghost"
-                title={auth?.user ? 'Signed in — manage account' : 'Sign in to claim games & track legacy stats'}
-                style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-              >
-                {auth?.user
-                  ? `● ${auth.profile?.display_name ?? auth.user.email}`
-                  : '○ Sign In'}
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+            </svg>
+            <span className="hud__menu-text">Menu</span>
+          </button>
+        </div>
+      </header>
+
+      {menuOpen && (
+        <div
+          className="pause-menu"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Game menu"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMenuOpen(false);
+          }}
+        >
+          <div className="pause-menu__panel">
+            <div className="pause-menu__head">
+              <div>
+                <div className="hud-label">Paused</div>
+                <h2>Command Menu</h2>
+              </div>
+              <button className="ns-button ns-button--ghost ns-button--icon" onClick={() => setMenuOpen(false)} aria-label="Close menu" data-sfx="back">
+                ✕
               </button>
-            )}
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Are you sure you want to start a new game? Current game will be lost.'
-                  )
-                ) {
-                  onNewGame();
-                }
-              }}
-              className="ns-button ns-button--danger"
-              title="Discard the current game and return to mode selection"
-            >
-              🔄 New Game
+            </div>
+            <div className="pause-menu__grid">
+              <button
+                className="menu-tile"
+                onClick={menuAction(() => {
+                  setObjectiveLibraryContext({ playerId: null, mode: 'reveal' });
+                  setShowObjectiveLibrary(true);
+                })}
+              >
+                <span className="menu-tile__icon">◈</span>
+                <span className="menu-tile__label">Objectives</span>
+                <span className="menu-tile__hint">Reveal public objectives</span>
+              </button>
+              <button className="menu-tile" onClick={menuAction(() => setShowMetrics(!showMetrics))}>
+                <span className="menu-tile__icon">▤</span>
+                <span className="menu-tile__label">{showMetrics ? 'Hide Metrics' : 'Metrics'}</span>
+                <span className="menu-tile__hint">Time and turn stats (M)</span>
+              </button>
+              <button className="menu-tile" onClick={menuAction(handleUndo)} disabled={history.length === 0}>
+                <span className="menu-tile__icon">↶</span>
+                <span className="menu-tile__label">Undo</span>
+                <span className="menu-tile__hint">{history.length} step{history.length === 1 ? '' : 's'} available (Ctrl+Z)</span>
+              </button>
+              <button className="menu-tile" onClick={menuAction(() => setShowQuickRef(true))}>
+                <span className="menu-tile__icon">✦</span>
+                <span className="menu-tile__label">Quick Reference</span>
+                <span className="menu-tile__hint">Phases and turn steps (F1)</span>
+              </button>
+              <button className="menu-tile" onClick={menuAction(() => setShowRulebook(true))}>
+                <span className="menu-tile__icon">❖</span>
+                <span className="menu-tile__label">Rulebook</span>
+                <span className="menu-tile__hint">Search rules and factions (F2)</span>
+              </button>
+              {onShowShortcuts && (
+                <button className="menu-tile" onClick={menuAction(onShowShortcuts)}>
+                  <span className="menu-tile__icon">⌨</span>
+                  <span className="menu-tile__label">Shortcuts</span>
+                  <span className="menu-tile__hint">Keyboard controls</span>
+                </button>
+              )}
+              {onOpenLogin && (
+                <button className="menu-tile" onClick={menuAction(onOpenLogin)}>
+                  <span className="menu-tile__icon">◉</span>
+                  <span className="menu-tile__label">{signedIn ? 'Account' : 'Sign In'}</span>
+                  <span className="menu-tile__hint">{signedIn ? `Signed in as ${signedIn}` : 'Save games and claim history'}</span>
+                </button>
+              )}
+              <button
+                className="menu-tile menu-tile--danger"
+                onClick={menuAction(() => {
+                  if (window.confirm('Start a new game? The current game will be lost.')) onNewGame();
+                })}
+              >
+                <span className="menu-tile__icon">⟲</span>
+                <span className="menu-tile__label">Quit to Title</span>
+                <span className="menu-tile__hint">Discard this game and start over</span>
+              </button>
+            </div>
+            <button className="ns-button ns-button--primary ns-button--xl pause-menu__resume" onClick={() => setMenuOpen(false)} data-sfx="back">
+              Resume ▶
             </button>
           </div>
         </div>
-      </div>
-
-
+      )}
     </>
   );
 }

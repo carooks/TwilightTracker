@@ -20,7 +20,8 @@ import { useState, useEffect, useRef } from 'react';
 import { GameSetup } from './components/GameSetup';
 import { GameTracker } from './components/GameTracker';
 import { ToastContainer } from './components/ToastContainer';
-import { AudioControls } from './components/AudioControls';
+import { GameBackdrop } from './components/game/GameBackdrop';
+import { playSfx, unlockAudio } from './lib/sfx';
 import { ModeSelection } from './components/ModeSelection';
 import { lazyNamed, LoadingPanel, Suspense } from './lib/lazyNamed';
 import { createNewGameState, createPlayer } from './lib/newGame';
@@ -72,6 +73,32 @@ function App() {
     : null;
 
   const autoStartGameInLobbyRef = useRef(false);
+
+  // Screen change: a quick warp flash + whoosh (skipped on first load).
+  const [warpKey, setWarpKey] = useState(0);
+  const hasGame = Boolean(gameState);
+  const lastScreenRef = useRef(`${appMode}:${hasGame}`);
+  useEffect(() => {
+    const key = `${appMode}:${hasGame}`;
+    if (lastScreenRef.current === key) return;
+    lastScreenRef.current = key;
+    setWarpKey((k) => k + 1);
+    playSfx('warp', 0.8);
+  }, [appMode, hasGame]);
+
+  // UI click sound for every game button; components can opt out with data-sfx="none".
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      unlockAudio();
+      const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('button, [role="tab"], summary');
+      if (!el || (el as HTMLButtonElement).disabled) return;
+      const sfx = el.dataset.sfx ?? el.closest<HTMLElement>('[data-sfx]')?.dataset.sfx;
+      if (sfx === 'none') return;
+      playSfx(sfx === 'back' ? 'back' : 'click', 0.7);
+    };
+    window.addEventListener('pointerdown', onDown, { passive: true });
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, []);
 
   // Detect /join/:roomCode URL on mount
   useEffect(() => {
@@ -951,6 +978,7 @@ function App() {
   }, [appMode, gameState, multiplayer, toast]);
 
   // Render based on app mode
+  const renderScreen = () => {
   switch (appMode) {
     case 'selection':
       return (
@@ -1087,7 +1115,6 @@ function App() {
               onClose={() => setShowLoginModal(false)}
               auth={auth}
             />
-            <AudioControls />
             <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
           </>
         );
@@ -1161,11 +1188,24 @@ function App() {
       // Show setup form by default
       return (
         <>
-          <GameSetup onStartGame={handleStartGame} />
+          <GameSetup onStartGame={handleStartGame} onBack={() => setAppMode('selection')} />
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
       );
   }
+  };
+
+  const screenKey = appMode === 'solo' && !gameState ? 'setup' : appMode;
+
+  return (
+    <>
+      <GameBackdrop variant={appMode === 'selection' ? 'title' : 'game'} />
+      {warpKey > 0 && <div key={warpKey} className="warp-flash" aria-hidden="true" />}
+      <div className="screen" key={screenKey}>
+        {renderScreen()}
+      </div>
+    </>
+  );
 }
 
 export default App;

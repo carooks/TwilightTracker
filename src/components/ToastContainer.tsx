@@ -14,84 +14,27 @@ const TOAST_COLORS = {
 
 export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
   if (toasts.length === 0) return null;
-
   return (
-    <div
-      style={{
-        position: 'fixed',
-        top: '20px',
-        right: '20px',
-        zIndex: 9999,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        maxWidth: '400px',
-      }}
-    >
-      {toasts.map((toast) => {
-        const colors = TOAST_COLORS[toast.type];
-        return (
-          <div
-            key={toast.id}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '12px',
-              padding: '12px 16px',
-              backgroundColor: colors.bg,
-              border: `2px solid ${colors.border}`,
-              borderRadius: '8px',
-              color: 'white',
-              boxShadow: `0 4px 12px rgba(0, 0, 0, 0.4), 0 0 20px ${colors.bg}60`,
-              animation: 'slideInRight 0.3s ease-out',
-              cursor: 'pointer',
+    <div className="toasts" role="status" aria-live="polite">
+      {toasts.slice(-4).map((toast) => (
+        <div key={toast.id} className={`toast toast--${toast.type}`} onClick={() => onRemove(toast.id)}>
+          <span className="toast__icon" aria-hidden="true">
+            {TOAST_COLORS[toast.type].icon}
+          </span>
+          <span className="toast__msg">{toast.message}</span>
+          <button
+            className="toast__close"
+            aria-label="Dismiss"
+            data-sfx="none"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove(toast.id);
             }}
-            onClick={() => onRemove(toast.id)}
           >
-            <span style={{ fontSize: '20px', fontWeight: 'bold' }}>
-              {colors.icon}
-            </span>
-            <span style={{ flex: 1, fontSize: '14px', fontWeight: '500' }}>
-              {toast.message}
-            </span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove(toast.id);
-              }}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'white',
-                fontSize: '18px',
-                cursor: 'pointer',
-                padding: '0 4px',
-                opacity: 0.7,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.opacity = '1';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.opacity = '0.7';
-              }}
-            >
-              ×
-            </button>
-          </div>
-        );
-      })}
-      <style>{`
-        @keyframes slideInRight {
-          from {
-            transform: translateX(400px);
-            opacity: 0;
-          }
-          to {
-            transform: translateX(0);
-            opacity: 1;
-          }
-        }
-      `}</style>
+            ×
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
