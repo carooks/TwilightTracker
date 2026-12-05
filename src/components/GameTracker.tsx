@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { GameState, Objective, Battle, Turn, Agenda } from '../types';
 import { useGameTimer, formatTime } from '../hooks/useGameTimer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import { useHardwareBridge } from '../hooks/useHardwareBridge';
+import { useControllerChannel } from '../hooks/useControllerChannel';
+import { loadTableCode, saveTableCode, type ControllerPress } from '../lib/controllerChannel';
 import { useAudio } from '../hooks/useAudio';
 import { useControllerBindings } from '../hooks/useControllerBindings';
 import { ObjectivesModal } from './ObjectivesModal';
@@ -74,7 +75,6 @@ export function GameTracker({
   gameState,
   onUpdateGameState,
   onNewGame,
-  roomCode,
   auth,
   onOpenLogin,
   toast,
@@ -107,21 +107,13 @@ export function GameTracker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaderAtTarget, gameState.victoryAnnounced]);
   const [showObjectiveLibrary, setShowObjectiveLibrary] = useState(false);
-  const [serverMetrics, setServerMetrics] = useState<any | null>(null);
-  const [serverMetricsError, setServerMetricsError] = useState<string | null>(null);
-  const [serverMetricsLoading, setServerMetricsLoading] = useState(false);
-  const [diagnosticsToken, setDiagnosticsToken] = useState(() => {
-    try {
-      return sessionStorage.getItem('diagnosticsToken') || '';
-    } catch {
-      return '';
-    }
-  });
   const [objectiveLibraryContext, setObjectiveLibraryContext] = useState<{
     playerId: string | null;
     mode: 'score' | 'browse' | 'reveal';
   }>({ playerId: null, mode: 'browse' });
   const [hardwareEnabled, setHardwareEnabled] = useState(false);
+  const [controllerTableCode, setControllerTableCode] = useState(() => loadTableCode());
+  const [lastControllerPress, setLastControllerPress] = useState<ControllerPress | null>(null);
   
   const audio = useAudio();
   const controllerBindingsHook = useControllerBindings({ enabled: hardwareEnabled });
@@ -656,27 +648,23 @@ export function GameTracker({
     }
   }, [controllerBindings, getCurrentPlayer, handlePass]);
 
-  const handleControllerBound = useCallback((controllerId: string, playerBindings: Record<number, string>) => {
-    console.log('[Hardware] Controller bound:', controllerId, playerBindings);
-    
-    // Update using the persistent hook
-    controllerBindingsHook.saveBindings({
-      ...controllerBindings,
-      [controllerId]: playerBindings,
-    });
-
-    saveToHistory(`Controller bound (${controllerId})`);
-
-    toast.success(`Controller ${controllerId} bound to players`);
-  }, [toast, controllerBindings, controllerBindingsHook, saveToHistory]);
-
-  // Use hardware bridge hook
-  const { isConnected: hardwareConnected } = useHardwareBridge({
+  // Listen for wireless controller presses on the table's Supabase channel
+  const {
+    status: hardwareStatus,
+    error: hardwareError,
+    sendTestPress,
+  } = useControllerChannel({
+    tableCode: controllerTableCode,
+    enabled: hardwareEnabled,
     onAdvanceTurn: handleHardwareAdvanceTurn,
     onPass: handleHardwarePass,
-    onControllerBound: handleControllerBound,
-    enabled: hardwareEnabled,
+    onPress: setLastControllerPress,
   });
+
+  const handleTableCodeChange = useCallback((code: string) => {
+    const saved = saveTableCode(code);
+    if (saved) setControllerTableCode(saved);
+  }, []);
 
   // Register controller binding
   const handleBindController = useCallback((controllerId: string, playerBindings: Record<number, string>) => {
@@ -1010,40 +998,6 @@ export function GameTracker({
     0
   );
 
-  const fetchServerMetrics = useCallback(async () => {
-    const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
-    setServerMetricsLoading(true);
-    setServerMetricsError(null);
-
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (diagnosticsToken.trim()) headers['x-diagnostics-token'] = diagnosticsToken.trim();
-
-      const response = await fetch(`${bridgeUrl}/api/metrics`, { headers });
-      const data = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        const msg = (data && (data.error || data.message)) || `HTTP ${response.status}`;
-        setServerMetrics(null);
-        setServerMetricsError(msg);
-        return;
-      }
-
-      setServerMetrics(data);
-    } catch (err) {
-      setServerMetrics(null);
-      setServerMetricsError((err as Error).message);
-    } finally {
-      setServerMetricsLoading(false);
-    }
-  }, [diagnosticsToken]);
-
-  useEffect(() => {
-    if (!showMetrics) return;
-    if (!roomCode) return; // host-only
-    fetchServerMetrics();
-  }, [showMetrics, roomCode, fetchServerMetrics]);
-
   const speakerPlayer = gameState.speakerPlayerId
     ? gameState.players.find((p) => p.id === gameState.speakerPlayerId)
     : undefined;
@@ -1174,11 +1128,15 @@ export function GameTracker({
             onBindController={handleBindController}
             hardwareEnabled={hardwareEnabled}
             onToggleHardware={setHardwareEnabled}
-            hardwareConnected={hardwareConnected}
+            hardwareStatus={hardwareStatus}
+            hardwareError={hardwareError}
+            tableCode={controllerTableCode}
+            onTableCodeChange={handleTableCodeChange}
+            lastPress={lastControllerPress}
+            onTestPress={sendTestPress}
             onExportBindings={controllerBindingsHook.exportBindings}
             onImportBindings={controllerBindingsHook.importBindings}
             onClearBindings={controllerBindingsHook.clearBindings}
-            roomCode={roomCode}
             activePlayerId={getCurrentPlayer()?.id}
           />
 
@@ -1337,15 +1295,8 @@ export function GameTracker({
       {showMetrics && (
         <GameMetricsPanel
           gameState={gameState}
-          roomCode={roomCode}
           totalGameTimeMs={totalGameTimeMs}
           totalTableTime={totalTableTime}
-          serverMetrics={serverMetrics}
-          serverMetricsError={serverMetricsError}
-          serverMetricsLoading={serverMetricsLoading}
-          diagnosticsToken={diagnosticsToken}
-          setDiagnosticsToken={setDiagnosticsToken}
-          fetchServerMetrics={fetchServerMetrics}
         />
       )}
       {/* Players Table */}

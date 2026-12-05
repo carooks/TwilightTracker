@@ -1,6 +1,8 @@
 import { useState, useRef } from 'react';
 import { Player } from '../types';
 import { ControllerBindings } from '../types/hardware';
+import type { ControllerChannelStatus } from '../hooks/useControllerChannel';
+import type { ControllerPress } from '../lib/controllerChannel';
 
 interface HardwareControllerPanelProps {
   players: Player[];
@@ -8,13 +10,24 @@ interface HardwareControllerPanelProps {
   onBindController: (controllerId: string, playerBindings: Record<number, string>) => void;
   hardwareEnabled: boolean;
   onToggleHardware: (enabled: boolean) => void;
-  hardwareConnected: boolean;
+  hardwareStatus: ControllerChannelStatus;
+  hardwareError?: string | null;
+  tableCode: string;
+  onTableCodeChange: (code: string) => void;
+  lastPress?: ControllerPress | null;
+  onTestPress?: (controllerId: string, playerSlot: number) => Promise<unknown>;
   onExportBindings?: () => void;
   onImportBindings?: (file: File) => Promise<void>;
   onClearBindings?: () => void;
-  roomCode?: string;
   activePlayerId?: string;
 }
+
+const STATUS_LABEL: Record<ControllerChannelStatus, string> = {
+  off: 'Off',
+  connecting: 'Connecting…',
+  connected: 'Listening',
+  error: 'Connection problem',
+};
 
 export function HardwareControllerPanel({
   players,
@@ -22,19 +35,24 @@ export function HardwareControllerPanel({
   onBindController,
   hardwareEnabled,
   onToggleHardware,
-  hardwareConnected,
+  hardwareStatus,
+  hardwareError,
+  tableCode,
+  onTableCodeChange,
+  lastPress,
+  onTestPress,
   onExportBindings,
   onImportBindings,
   onClearBindings,
-  roomCode,
   activePlayerId,
 }: HardwareControllerPanelProps) {
   const [showBindingModal, setShowBindingModal] = useState(false);
   const [newControllerId, setNewControllerId] = useState('');
   const [slot0Player, setSlot0Player] = useState('');
   const [slot1Player, setSlot1Player] = useState('');
-  const [initStateStatus, setInitStateStatus] = useState<string | null>(null);
-  const [initStateBusy, setInitStateBusy] = useState(false);
+  const [tableCodeDraft, setTableCodeDraft] = useState(tableCode);
+  const [editingTableCode, setEditingTableCode] = useState(false);
+  const hardwareConnected = hardwareStatus === 'connected';
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleImportClick = () => {
@@ -62,77 +80,45 @@ export function HardwareControllerPanel({
     }
   };
 
-  const handleSaveBinding = async () => {
-    if (!newControllerId || !slot0Player || !slot1Player) {
-      alert('Please fill in all fields');
+  const handleSaveBinding = () => {
+    if (!newControllerId.trim() || !slot0Player) {
+      alert('Enter a controller ID and pick at least the first player');
       return;
     }
 
-    const playerBindings = {
-      0: slot0Player,
-      1: slot1Player,
-    };
+    const playerBindings: Record<number, string> = { 0: slot0Player };
+    if (slot1Player) playerBindings[1] = slot1Player;
 
-    // Send to hardware bridge server - use env var or localhost
-    const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
-    
+    // Bindings live in this browser (localStorage); nothing to register on a server.
+    onBindController(newControllerId.trim(), playerBindings);
+    setShowBindingModal(false);
+    setNewControllerId('');
+    setSlot0Player('');
+    setSlot1Player('');
+  };
+
+  const handleSaveTableCode = () => {
+    onTableCodeChange(tableCodeDraft);
+    setEditingTableCode(false);
+  };
+
+  const handleCopyTableCode = async () => {
     try {
-      const response = await fetch(`${bridgeUrl}/api/register-controller`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          controllerId: newControllerId,
-          playerBindings,
-        }),
-      });
-
-      if (response.ok) {
-        onBindController(newControllerId, playerBindings);
-        setShowBindingModal(false);
-        setNewControllerId('');
-        setSlot0Player('');
-        setSlot1Player('');
-      } else {
-        alert('Failed to register controller');
-      }
-    } catch (error) {
-      console.error('Error registering controller:', error);
-      alert('Failed to connect to hardware bridge server');
+      await navigator.clipboard.writeText(tableCode);
+      alert('✅ Table code copied');
+    } catch {
+      alert('❌ Failed to copy to clipboard');
     }
   };
 
-  const handleInitServerState = async () => {
-    if (!roomCode) return;
-
-    const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
-    setInitStateBusy(true);
-    setInitStateStatus(null);
-
-    try {
-      const response = await fetch(`${bridgeUrl}/api/rooms/${encodeURIComponent(roomCode)}/state/init`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      const data = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        const msg = (data && (data.error || data.message)) || `HTTP ${response.status}`;
-        setInitStateStatus(`❌ Init failed: ${msg}`);
-        return;
-      }
-
-      if (data?.initialized) {
-        setInitStateStatus('✅ Server state initialized');
-      } else {
-        setInitStateStatus('ℹ️ Server state already exists');
-      }
-    } catch (error) {
-      setInitStateStatus(`❌ Init failed: ${(error as Error).message}`);
-    } finally {
-      setInitStateBusy(false);
-    }
+  const handleTestPress = async (controllerId: string, slot: number) => {
+    const result = await onTestPress?.(controllerId, slot);
+    if (result && result !== 'ok') alert(`Test press failed: ${String(result)}`);
   };
+
+  const pressOwner = lastPress
+    ? players.find((p) => p.id === controllerBindings[lastPress.controllerId]?.[lastPress.playerSlot])
+    : undefined;
 
   const handleCopyPlayerIds = async () => {
     const text = players
@@ -177,7 +163,7 @@ export function HardwareControllerPanel({
               borderRadius: '50%',
               backgroundColor: hardwareConnected ? '#10b981' : '#6b7280',
             }} />
-            {hardwareConnected ? 'Connected' : 'Disconnected'}
+            {STATUS_LABEL[hardwareStatus]}
           </div>
           <button
             onClick={() => onToggleHardware(!hardwareEnabled)}
@@ -204,6 +190,62 @@ export function HardwareControllerPanel({
             borderRadius: '6px',
             padding: '12px',
             marginBottom: '12px',
+            fontSize: '13px',
+            color: '#cbd5e1',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ color: '#fbbf24', fontWeight: 600 }}>Table code</span>
+              {editingTableCode ? (
+                <>
+                  <input
+                    value={tableCodeDraft}
+                    onChange={(e) => setTableCodeDraft(e.target.value)}
+                    style={{
+                      padding: '4px 8px',
+                      backgroundColor: '#1a1f2e',
+                      border: '1px solid #374151',
+                      borderRadius: '6px',
+                      color: '#e2e8f0',
+                      fontFamily: 'monospace',
+                    }}
+                  />
+                  <button className="ns-button" onClick={handleSaveTableCode} style={{ fontSize: '12px' }}>Save</button>
+                </>
+              ) : (
+                <>
+                  <code style={{ color: '#e2e8f0', fontSize: '14px' }}>{tableCode}</code>
+                  <button className="ns-button" onClick={handleCopyTableCode} style={{ fontSize: '12px' }}>Copy</button>
+                  <button
+                    className="ns-button"
+                    onClick={() => { setTableCodeDraft(tableCode); setEditingTableCode(true); }}
+                    style={{ fontSize: '12px' }}
+                  >
+                    Change
+                  </button>
+                </>
+              )}
+            </div>
+            <div style={{ marginTop: '6px', color: '#94a3b8', fontSize: '12px' }}>
+              Flash this code into each controller (TABLE_CODE in the firmware). Only one device at the
+              table should have controllers enabled, or each press is counted on every device.
+            </div>
+            {hardwareError && (
+              <div style={{ marginTop: '6px', color: '#fca5a5', fontSize: '12px' }}>{hardwareError}</div>
+            )}
+            {lastPress && (
+              <div style={{ marginTop: '6px', fontSize: '12px' }}>
+                Last press: <strong>{lastPress.controllerId}</strong> button {lastPress.playerSlot}
+                {' '}({lastPress.action}){pressOwner ? ` → ${pressOwner.name}` : ' → not bound'}
+              </div>
+            )}
+          </div>
+
+          <div style={{
+            backgroundColor: '#0f1419',
+            border: '1px solid #374151',
+            borderRadius: '6px',
+            padding: '12px',
+            marginBottom: '12px',
           }}>
             <div style={{
               display: 'flex',
@@ -213,7 +255,7 @@ export function HardwareControllerPanel({
               marginBottom: '10px',
             }}>
               <div style={{ color: '#fbbf24', fontWeight: '600', fontSize: '14px' }}>
-                Player IDs {roomCode ? `(Room ${roomCode})` : ''}
+                Player IDs
               </div>
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <button
@@ -231,25 +273,6 @@ export function HardwareControllerPanel({
                 >
                   📋 Copy IDs
                 </button>
-                {roomCode && (
-                  <button
-                    onClick={handleInitServerState}
-                    disabled={initStateBusy}
-                    style={{
-                      backgroundColor: initStateBusy ? '#475569' : '#10b981',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '6px',
-                      padding: '6px 10px',
-                      fontSize: '12px',
-                      cursor: initStateBusy ? 'not-allowed' : 'pointer',
-                      fontWeight: '600',
-                    }}
-                    title="POST /api/rooms/:roomCode/state/init"
-                  >
-                    {initStateBusy ? '⏳ Initializing…' : '🧩 Init Server State'}
-                  </button>
-                )}
               </div>
             </div>
 
@@ -280,11 +303,6 @@ export function HardwareControllerPanel({
               })}
             </div>
 
-            {initStateStatus && (
-              <div style={{ marginTop: '10px', color: '#cbd5e1', fontSize: '12px' }}>
-                {initStateStatus}
-              </div>
-            )}
           </div>
 
           <div style={{
@@ -301,7 +319,7 @@ export function HardwareControllerPanel({
                   borderRadius: '6px',
                   padding: '12px',
                   display: 'grid',
-                  gridTemplateColumns: '120px 1fr 1fr',
+                  gridTemplateColumns: '120px 1fr 1fr auto',
                   gap: '12px',
                   alignItems: 'center',
                 }}
@@ -313,8 +331,32 @@ export function HardwareControllerPanel({
                   Slot 0: <span style={{ color: '#e2e8f0' }}>{players.find(p => p.id === bindings[0])?.name || bindings[0]}</span>
                 </div>
                 <div style={{ color: '#94a3b8', fontSize: '13px' }}>
-                  Slot 1: <span style={{ color: '#e2e8f0' }}>{players.find(p => p.id === bindings[1])?.name || bindings[1]}</span>
+                  Slot 1: <span style={{ color: '#e2e8f0' }}>{players.find(p => p.id === bindings[1])?.name || bindings[1] || '—'}</span>
                 </div>
+                {onTestPress && (
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      className="ns-button"
+                      onClick={() => handleTestPress(controllerId, 0)}
+                      disabled={!hardwareConnected}
+                      style={{ fontSize: '12px' }}
+                      title="Send a press through Supabase as if button 0 was pressed"
+                    >
+                      Test 0
+                    </button>
+                    {bindings[1] && (
+                      <button
+                        className="ns-button"
+                        onClick={() => handleTestPress(controllerId, 1)}
+                        disabled={!hardwareConnected}
+                        style={{ fontSize: '12px' }}
+                        title="Send a press through Supabase as if button 1 was pressed"
+                      >
+                        Test 1
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -436,7 +478,7 @@ export function HardwareControllerPanel({
                 type="text"
                 value={newControllerId}
                 onChange={(e) => setNewControllerId(e.target.value)}
-                placeholder="e.g., controller-1"
+                placeholder="e.g., controller-1 (must match CONTROLLER_ID in the firmware)"
                 style={{
                   width: '100%',
                   padding: '8px 12px',
@@ -477,7 +519,7 @@ export function HardwareControllerPanel({
 
             <div style={{ marginBottom: '20px' }}>
               <label style={{ display: 'block', color: '#94a3b8', fontSize: '14px', marginBottom: '6px' }}>
-                Slot 1 (Second Button)
+                Slot 1 (Second Button, optional)
               </label>
               <select
                 value={slot1Player}

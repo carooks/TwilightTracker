@@ -131,13 +131,9 @@ git push
 
 ## Migration from Old Server
 
-Your old `server/` folder is no longer needed! Supabase replaces:
-- Express server (HTTP endpoints)
-- WebSocket server (real-time sync)
-- Room management code
-- All backend infrastructure
-
-You can safely delete the `server/` folder or keep it as a backup.
+The old Express/WebSocket server (and its Railway deployment) has been removed.
+Supabase handles rooms, real-time sync and the wireless controllers
+(see [HARDWARE_INTEGRATION.md](./HARDWARE_INTEGRATION.md)).
 
 ## Next Steps
 
