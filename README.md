@@ -338,23 +338,15 @@ npm run build
 ```
 Already configured with `netlify.toml`!
 
-### Backend (Render/Railway/Heroku)
-```bash
-cd server
-# Deploy with: node server.js
-```
-
-**Production Setup:**
-Update `src/hooks/useMultiplayer.ts` with your backend URLs:
-```typescript
-const WS_URL = 'wss://your-backend.com';
-const API_URL = 'https://your-backend.com';
-```
+There is no backend server to deploy. Multiplayer rooms, saved games and the
+wireless controllers all go through Supabase (see
+[SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md) and
+[HARDWARE_INTEGRATION.md](./docs/HARDWARE_INTEGRATION.md)).
 
 ## 📚 Documentation
 
-- **[QUICKSTART.md](./docs/QUICKSTART.md)** - Get started in 2 minutes
-- **[MULTIPLAYER.md](./docs/MULTIPLAYER.md)** - Full multiplayer documentation
+- **[SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md)** - Multiplayer and database setup
+- **[HARDWARE_INTEGRATION.md](./docs/HARDWARE_INTEGRATION.md)** - Wireless turn controllers (ESP32 / Raspberry Pi)
 - **[ASSETS.md](./docs/ASSETS.md)** - Design assets and theme guide
 
 ## 🤝 Contributing

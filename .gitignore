@@ -32,3 +32,6 @@ dist-ssr
 *.tsbuildinfo
 vite.config.d.ts
 vite.config.js
+
+# Controller firmware secrets
+hardware/esp32-controller/config.h

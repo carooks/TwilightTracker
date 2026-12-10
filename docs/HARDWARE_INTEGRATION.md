@@ -1,310 +1,143 @@
-# Hardware Controller Integration
+# Wireless Turn Controllers
 
-This document describes the hardware controller integration for physical turn progression in Nightfall Sovereigns (Twilight Imperium Tracker).
+Physical buttons around the table start and end turns in the tracker. Each
+controller is an ESP32 (or ESP8266) with one or two buttons, one per player.
 
-## Architecture Overview
+**Tap** a button to start your turn, tap again to end it. **Hold** it (0.8 s) to
+pass. Presses from anyone other than the active player are ignored.
 
-The hardware controller system allows physical buttons to trigger turn progression in the web app. The architecture consists of three main components:
+## How it works
 
 ```
-nRF App (Rust + RF) → Node Bridge Server → React Web App
+ESP32 controller ──HTTPS POST──▶ Supabase Realtime ──broadcast──▶ the tracker in the browser
 ```
 
-### Components
+There is no server of our own. Each controller sends one HTTPS request per
+press to the same Supabase project the site already uses:
 
-1. **nRF Application** (Rust firmware)
-   - Controls nRF24L01+ transceivers
-   - Each physical controller supports TWO players (2 buttons)
-   - Sends HTTP POST requests to the bridge server
+```
+POST https://<project-ref>.supabase.co/realtime/v1/api/broadcast
+apikey: <anon or publishable key>
+Content-Type: application/json
 
-2. **Node Bridge Server** (`server/server.js`)
-   - Runs on `localhost:3001` (HTTP API)
-   - Runs on `localhost:4000` (Hardware WebSocket)
-   - Maintains controller→player bindings
-   - Broadcasts button events to web clients
-
-3. **React Web App**
-   - Connects to bridge via WebSocket
-   - Listens for hardware events
-   - Maps button presses to game actions
-
-## Event Flow
-
-### 1. Controller Registration
-
-The host must register which players are assigned to each controller:
-
-**HTTP POST** to `http://localhost:3001/api/register-controller`
-
-```json
-{
-  "controllerId": "controller-1",
-  "playerBindings": {
-    "0": "player-chad",
-    "1": "player-cam"
-  }
-}
+{"messages":[{
+  "topic": "ti4-controllers:<table code>",
+  "event": "button",
+  "private": false,
+  "payload": {"controllerId":"controller-1","playerSlot":0,"action":"ADVANCE_TURN","seq":123}
+}]}
 ```
 
-This binding is stored on the server and broadcast to all connected clients.
+The browser with **Hardware Controllers → Enabled** subscribes to
+`ti4-controllers:<table code>`, looks up which player is bound to that
+controller and button, and runs the action. The game state then syncs to every
+other device the usual way.
 
-### 2. Button Press Events
+- `action`: `ADVANCE_TURN` (default), `PASS`, `START_TURN` or `END_TURN`.
+- `seq`: optional counter; the site drops a repeat of the same seq, so a retried
+  request never counts twice. Without it, repeats within 0.4 s are dropped.
+- The payload is the same body the old Railway `/api/button` endpoint took.
 
-When a player presses their button, the nRF app sends:
+This replaced the Railway bridge (`server/`), which has been removed.
 
-**HTTP POST** to `http://localhost:3001/api/button`
+## Setup
 
-```json
-{
-  "controllerId": "controller-1",
-  "playerSlot": 0,
-  "action": "ADVANCE_TURN",
-  "timestamp": 1733680000
-}
-```
+### 1. Get the table code
 
-**Actions:**
-- `ADVANCE_TURN` - Start or end the current player's turn
-- `PASS` - Mark the current player as passed in the Action Phase
-- `START_TURN` - (Future) Explicitly start a turn
-- `END_TURN` - (Future) Explicitly end a turn
+Open the tracker, go to **Hardware Controllers**, and click **Enabled**. The
+panel shows a **Table code** like `table-k3m9qx2a`. It is generated once per
+browser and saved there; click **Change** to type your own (letters, digits and
+dashes). Every controller at the table is flashed with this code.
 
-### 3. WebSocket Broadcast
+The anon key is public, so the table code is what stops strangers from pressing
+your buttons. Keep the generated one unless you have a reason not to.
 
-The bridge server broadcasts the event to all connected web clients:
+### 2. Flash each controller
 
-```json
-{
-  "type": "ADVANCE_TURN",
-  "controllerId": "controller-1",
-  "playerSlot": 0,
-  "playerId": "player-chad",
-  "timestamp": 1733680000
-}
-```
+1. Install the [Arduino IDE](https://www.arduino.cc/en/software) and the board
+   package for your chip (Boards Manager → *esp32* by Espressif, or *esp8266*).
+2. Open `hardware/esp32-controller/esp32-controller.ino`.
+3. Copy `config.example.h` to `config.h` in the same folder and fill in:
+   - `WIFI_SSID` / `WIFI_PASSWORD`
+   - `SUPABASE_URL` / `SUPABASE_KEY`: the same values as the site's
+     `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (Supabase → Project
+     Settings → API). Never use the service_role or `sb_secret_` key.
+   - `TABLE_CODE`: from step 1
+   - `CONTROLLER_ID`: unique per board, e.g. `controller-1`, `controller-2`
+   - `BUTTON_PIN_LIST`: the GPIOs your buttons are on, slot 0 first
+4. Upload. Open the Serial Monitor at 115200 baud to watch it connect; each
+   press prints `slot 0 ADVANCE_TURN -> HTTP 202`.
 
-### 4. React Handler
+**Wiring:** each button goes between its GPIO and GND (the internal pull-up is
+used). The on-board LED blinks twice when the board is ready, lights while a
+press is being sent, and flashes three times if a send failed.
 
-The web app validates:
-1. Is this button press from the currently active player?
-2. If yes, execute the action (advance turn, pass, etc.)
-3. If no, ignore (prevent non-active players from advancing)
+If your existing firmware already posts the old `/api/button` body, you can keep
+it: change its URL to the broadcast endpoint above, add the `apikey` header, and
+wrap the body in `{"messages":[{"topic":…,"event":"button","payload":<old body>}]}`.
 
-## Setup Instructions
+### 3. Bind controllers to players
 
-### 1. Start the Bridge Server
+In the Hardware Controllers panel, click **➕ Add Controller**, enter the same
+`CONTROLLER_ID`, and pick the player for each button. Bindings are saved in this
+browser. Use **Test 0 / Test 1** to send a press through Supabase without
+touching the hardware, and watch **Last press** to see what the site received.
+
+Only one device at the table should have controllers enabled; every enabled
+device acts on each press.
+
+## Optional: Raspberry Pi relay
+
+Only needed if a controller can't reach the internet itself, or you want to
+keep firmware that posts to a computer on your network. The Pi accepts the old
+`POST http://<pi-ip>:3001/api/button` request and forwards it to Supabase.
+Python 3 standard library only.
 
 ```bash
-cd server
-npm install
-node server.js
+sudo mkdir -p /opt/twilight-relay
+sudo cp hardware/pi-relay/relay.py /opt/twilight-relay/
+sudo cp hardware/pi-relay/relay.env.example /etc/twilight-relay.env
+sudo nano /etc/twilight-relay.env          # fill in URL, key, table code
+sudo cp hardware/pi-relay/twilight-relay.service /etc/systemd/system/
+sudo systemctl enable --now twilight-relay
+journalctl -u twilight-relay -f            # watch presses arrive
 ```
 
-You should see:
-```
-[HTTP] Server running on http://localhost:3001
-[WS] WebSocket server running on ws://localhost:3002
-[HARDWARE WS] Hardware bridge WebSocket running on ws://localhost:4000
-[HARDWARE API] Hardware REST endpoints available on http://localhost:3001
-Ready for multiplayer connections! 🎮
-Ready for hardware controllers! 🕹️
-```
+Point the controllers at `http://<pi-ip>:3001/api/button`. Give the Pi a fixed
+address in your router so the firmware doesn't need re-flashing.
 
-### 2. Enable Hardware in Web App
+## Testing without hardware
 
-1. Start the web app (normally with `npm run dev`)
-2. Navigate to the game tracker
-3. Toggle **Hardware Controllers** to "Enabled"
-4. Connection status indicator will show green when connected
-
-### 3. Bind Controllers to Players
-
-1. Click **"+ Add Controller Binding"**
-2. Enter Controller ID (e.g., `controller-1`)
-3. Select Player for Slot 0 (first button)
-4. Select Player for Slot 1 (second button)
-5. Click **"Save Binding"**
-
-The binding is sent to the bridge server and will persist across refreshes (as long as the server is running).
-
-### 4. Configure nRF App
-
-Your nRF/Rust app should send POST requests to:
-- `http://localhost:3001/api/button` (or your game laptop's local IP)
-
-Example payload:
-```json
-{
-  "controllerId": "controller-1",
-  "playerSlot": 0,
-  "action": "ADVANCE_TURN"
-}
-```
-
-## API Endpoints
-
-### Bridge Server (localhost:3001)
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check, returns `{ status: "ok" }` |
-| `/api/register-controller` | POST | Register player bindings for a controller |
-| `/api/button` | POST | Receive button press from nRF app |
-| `/api/bindings` | GET | Debug - view all registered bindings |
-
-### WebSocket (localhost:4000/ws)
-
-Clients connect to receive real-time hardware events.
-
-**Event Types:**
-- `CONTROLLER_BOUND` - Controller was registered
-- `ADVANCE_TURN` - Button press to advance turn
-- `PASS` - Button press to pass
-- `HELLO` - Initial connection acknowledgment
-
-## Code Structure
-
-```
-src/
-├── types/
-│   └── hardware.ts          # TypeScript types for hardware events
-├── hooks/
-│   └── useHardwareBridge.ts # React hook for WebSocket connection
-├── components/
-│   ├── HardwareControllerPanel.tsx  # UI for managing bindings
-│   └── GameTracker.tsx      # Integrated hardware handlers
-server/
-└── server.js                # Node/Express bridge with WebSocket
-```
-
-## Security Considerations
-
-- The bridge server runs **locally only** (localhost)
-- No authentication required (assumes trusted LAN environment)
-- Controller bindings are in-memory only (cleared on server restart)
-- For production/online use, add authentication and HTTPS
-
-## Deploying to Netlify
-
-The hardware controller system works perfectly with Netlify deployment! Here's the architecture:
-
-**Deployed Setup:**
-```
-Players' Browsers (Netlify) ← WebSocket → Bridge Server (Game Laptop) ← HTTP → nRF Controllers
-```
-
-### Configuration Steps
-
-1. **On your game laptop, update `.env`:**
+From any computer:
 
 ```bash
-# Find your laptop's local IP (ipconfig on Windows)
-# Example: 192.168.1.91
-
-VITE_HARDWARE_BRIDGE_URL=ws://192.168.1.91:4000/ws
-VITE_HARDWARE_BRIDGE_API=http://192.168.1.91:3001
+curl -X POST "https://<project-ref>.supabase.co/realtime/v1/api/broadcast" \
+  -H "apikey: <anon key>" -H "Content-Type: application/json" \
+  -d '{"messages":[{"topic":"ti4-controllers:<table code>","event":"button","private":false,
+       "payload":{"controllerId":"controller-1","playerSlot":0,"action":"ADVANCE_TURN"}}]}'
 ```
 
-2. **In Netlify environment variables, add:**
-   - `VITE_HARDWARE_BRIDGE_URL` = `ws://192.168.1.91:4000/ws`
-   - `VITE_HARDWARE_BRIDGE_API` = `http://192.168.1.91:3001`
-   - (Replace with your actual game laptop IP)
-
-3. **Start the bridge server on your game laptop:**
-   ```bash
-   cd server
-   node server.js
-   ```
-   
-   Server now listens on `0.0.0.0` (all network interfaces)
-
-4. **Players connect to your Netlify site**
-   - They'll connect via WebSocket to your laptop's IP
-   - Hardware controllers work seamlessly!
-
-### Important Notes
-
-- **All players must be on the same local network** as your game laptop
-- Your laptop's IP should be static (or use DHCP reservation)
-- If using a router, no port forwarding needed (same LAN)
-- Bridge server must be running before players enable hardware controllers
-
-### Testing Deployment
-
-1. Deploy to Netlify with environment variables set
-2. Start bridge server on laptop: `node server/server.js`
-3. Open Netlify URL on phone (same WiFi)
-4. Enable hardware controllers
-5. Should show "Connected" if laptop is reachable
-
-## Security Considerations
-
-- The bridge server runs **locally only** (localhost)
-- No authentication required (assumes trusted LAN environment)
-- Controller bindings are in-memory only (cleared on server restart)
-- For production/online use, add authentication and HTTPS
+A `202` means Supabase accepted it; the panel's **Last press** line should update.
 
 ## Troubleshooting
 
-### Hardware disconnected?
-1. Check bridge server is running (`node server/server.js`)
-2. Verify WebSocket connection in browser console
-3. Check firewall isn't blocking port 4000
+- **Panel says "Connection problem"**: check the site's Supabase settings. In
+  Supabase → Realtime → Settings, public channels must be allowed (turning on
+  "private channels only" blocks this).
+- **HTTP 401/403 from the controller**: wrong `SUPABASE_KEY`, or a secret key was
+  used. Use the anon / publishable key.
+- **HTTP 202 but nothing happens**: the table code differs between the board and
+  the site, the controller isn't bound, or the press wasn't from the active
+  player. **Last press** shows which.
+- **Three quick flashes**: Wi-Fi or the request failed. Check the Serial Monitor.
 
-### Button presses not working?
-1. Verify controller is registered (`/api/bindings`)
-2. Check browser console for `[Hardware]` logs
-3. Ensure button press is from **active player**
-4. Confirm nRF app is sending to correct endpoint
+## Code map
 
-### Multiple players on same controller?
-- This is expected! Each controller has **2 slots**
-- Use different `playerSlot` values (0 and 1)
-- Each player gets their own button
-
-## Future Enhancements
-
-- Persistent bindings (save to database)
-- Support for 3+ players per controller
-- Haptic feedback / LED confirmation
-- Battle dice rolling via hardware
-- Custom action mapping per phase
-- Remote controller support (networked)
-
-## Testing Without Hardware
-
-You can test the system using `curl`:
-
-```bash
-# Register a controller
-curl -X POST http://localhost:3001/api/register-controller \
-  -H "Content-Type: application/json" \
-  -d '{"controllerId":"test-1","playerBindings":{"0":"player-1","1":"player-2"}}'
-
-# Simulate button press
-curl -X POST http://localhost:3001/api/button \
-  -H "Content-Type: application/json" \
-  -d '{"controllerId":"test-1","playerSlot":0,"action":"ADVANCE_TURN"}'
-
-# Update player lobby fields (faction/color/isReady/isHost)
-curl -X POST http://localhost:3001/api/rooms/ABC123/players/update \
-  -H "Content-Type: application/json" \
-  -d '{"playerId":"player-1","faction":"Sol","color":"blue","isReady":true,"isHost":false}'
-
-# Same endpoint, using playerName fallback
-curl -X POST http://localhost:3001/api/rooms/ABC123/players/update \
-  -H "Content-Type: application/json" \
-  -d '{"playerName":"Alice","faction":"Sol","color":"blue","isReady":true}'
-
-# Un-pass a player (unset hasPassed)
-curl -X POST http://localhost:3001/api/rooms/ABC123/pass/unset \
-  -H "Content-Type: application/json" \
-  -d '{"playerId":"player-1"}'
-
-# Same endpoint, using playerName fallback
-curl -X POST http://localhost:3001/api/rooms/ABC123/pass/unset \
-  -H "Content-Type: application/json" \
-  -d '{"playerName":"Alice"}'
 ```
-
-The web app should respond to these simulated button presses just like real hardware.
+src/lib/controllerChannel.ts       topic name, table code, payload validation, de-duplication
+src/hooks/useControllerChannel.ts  subscribes to the channel, routes presses
+src/hooks/useControllerBindings.ts controller → player bindings (localStorage)
+src/components/HardwareControllerPanel.tsx
+hardware/esp32-controller/         Arduino sketch for ESP32 / ESP8266
+hardware/pi-relay/                 optional LAN relay for the Raspberry Pi
+```
