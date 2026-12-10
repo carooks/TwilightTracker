@@ -62,7 +62,7 @@ A comprehensive game tracker for Twilight Imperium 4th Edition with **Jackbox.tv
   - Agenda: Magenta (#d946ef)
 - **Current Player Glow**: Active player row features colored border and glow effect
 - **Smooth Transitions**: Hover effects and animations throughout
-- **Asset Placeholders**: Ready for logo, starfield background, and phase/feature icons (see ASSETS.md)
+- **Asset Placeholders**: Ready for logo, starfield background, and phase/feature icons (see docs/ASSETS.md)
 
 ### 🎮 NEW: Multiplayer Mode (Jackbox.tv-style!)
 
@@ -116,7 +116,7 @@ A comprehensive game tracker for Twilight Imperium 4th Edition with **Jackbox.tv
    - Create account at [supabase.com](https://supabase.com)
    - Create a new project
    - Get your API credentials
-   - 📖 **Detailed setup:** [SUPABASE_SETUP.md](./SUPABASE_SETUP.md)
+   - 📖 **Detailed setup:** [SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md)
 
 2. **Environment Configuration**
    - Copy `.env.example` to `.env`
@@ -138,8 +138,8 @@ Open http://localhost:5173 and choose your mode:
 - **Host Game** - Creates multiplayer room (requires Supabase)
 - **Join Game** - Connect from any device (requires Supabase)
 
-📖 **First time setup:** [SUPABASE_SETUP.md](./SUPABASE_SETUP.md)
-📖 **Migration guide:** [MIGRATION_COMPLETE.md](./MIGRATION_COMPLETE.md)
+📖 **First time setup:** [SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md)
+📖 **Migration guide:** [MIGRATION_COMPLETE.md](./docs/MIGRATION_COMPLETE.md)
 
 ## 🎯 Game Modes
 
@@ -338,24 +338,16 @@ npm run build
 ```
 Already configured with `netlify.toml`!
 
-### Backend (Render/Railway/Heroku)
-```bash
-cd server
-# Deploy with: node server.js
-```
-
-**Production Setup:**
-Update `src/hooks/useMultiplayer.ts` with your backend URLs:
-```typescript
-const WS_URL = 'wss://your-backend.com';
-const API_URL = 'https://your-backend.com';
-```
+There is no backend server to deploy. Multiplayer rooms, saved games and the
+wireless controllers all go through Supabase (see
+[SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md) and
+[HARDWARE_INTEGRATION.md](./docs/HARDWARE_INTEGRATION.md)).
 
 ## 📚 Documentation
 
-- **[QUICKSTART.md](./QUICKSTART.md)** - Get started in 2 minutes
-- **[MULTIPLAYER.md](./MULTIPLAYER.md)** - Full multiplayer documentation
-- **[ASSETS.md](./ASSETS.md)** - Design assets and theme guide
+- **[SUPABASE_SETUP.md](./docs/SUPABASE_SETUP.md)** - Multiplayer and database setup
+- **[HARDWARE_INTEGRATION.md](./docs/HARDWARE_INTEGRATION.md)** - Wireless turn controllers (ESP32 / Raspberry Pi)
+- **[ASSETS.md](./docs/ASSETS.md)** - Design assets and theme guide
 
 ## 🤝 Contributing
 

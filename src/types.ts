@@ -136,6 +136,12 @@ export interface Agenda {
   type: 'Law' | 'Directive' | 'Other';
   result: string;
   timestamp: number;
+  /** How the vote went. Older saves have no outcome; their laws count as passed. */
+  outcome?: 'for' | 'against' | 'elected';
+  /** Player, planet or card the agenda elected. */
+  elected?: string;
+  /** Round a law was repealed or discarded; it is no longer in play after this. */
+  repealedRound?: number;
 }
 
 export interface GameState {
@@ -168,6 +174,12 @@ export interface GameState {
   mecaxTaken: boolean; // Mecatol Rex controlled
   custodiansClaimed: boolean; // Custodians token claimed
   agendaUnlocked: boolean; // Whether Agenda Phase is available
+  /** Victory points needed to win (10 standard, 14 long game). Missing means 10. */
+  vpTarget?: number;
+  /** Player whose win has already been announced, so it only pops up once. */
+  victoryAnnounced?: string | null;
+  /** Use the Thunder's Edge Construction and Warfare cards. Missing means yes. */
+  thundersEdgeCards?: boolean;
 
   // Optional: per-player vote counts for the current Agenda Phase (playerId -> votes on each agenda)
   agendaVoteTracker?: Record<string, { votesAgenda1: number; votesAgenda2: number }>;
@@ -209,6 +221,7 @@ export interface RoundSummary {
 
 export interface GameSetupForm {
   playerCount: number;
+  vpTarget?: number;
   players: Array<{
     name: string;
     faction: string;

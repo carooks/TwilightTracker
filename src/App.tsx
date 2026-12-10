@@ -22,14 +22,22 @@ import { GameTracker } from './components/GameTracker';
 import { ToastContainer } from './components/ToastContainer';
 import { AudioControls } from './components/AudioControls';
 import { ModeSelection } from './components/ModeSelection';
-import { HostLobby } from './components/HostLobby';
-import { PlayerJoin } from './components/PlayerJoin';
-import { PlayerView } from './components/PlayerView';
-import { MetricsDashboard } from './components/MetricsDashboard';
+import { lazyNamed, LoadingPanel, Suspense } from './lib/lazyNamed';
+import { createNewGameState, createPlayer } from './lib/newGame';
+import { HostRoomDialog } from './components/dialogs/HostRoomDialog';
+import { ReconnectDialog } from './components/dialogs/ReconnectDialog';
+import { LoginModal } from './components/LoginModal';
 import { useToast } from './hooks/useToast';
 import { useSupabaseMultiplayer } from './hooks/useSupabaseMultiplayer';
+import { useSupabaseAuth } from './hooks/useSupabaseAuth';
 import { getSupabaseBrowserClient, supabaseBrowserConfigError } from './lib/supabaseBrowser';
 import { GameState, GameSetupForm, Player } from './types';
+
+// Multiplayer and metrics screens load on demand to keep the first download small.
+const HostLobby = lazyNamed(() => import('./components/HostLobby'), 'HostLobby');
+const PlayerJoin = lazyNamed(() => import('./components/PlayerJoin'), 'PlayerJoin');
+const PlayerView = lazyNamed(() => import('./components/PlayerView'), 'PlayerView');
+const MetricsDashboard = lazyNamed(() => import('./components/MetricsDashboard'), 'MetricsDashboard');
 
 const STORAGE_KEY = 'twilight-imperium-game-state';
 
@@ -57,6 +65,11 @@ function App() {
   const [playerName, setPlayerName] = useState<string>('');
   const toast = useToast();
   const multiplayer = useSupabaseMultiplayer();
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const auth = useSupabaseAuth();
+  const signedInLabel = auth.user
+    ? auth.profile?.display_name ?? auth.user.email ?? null
+    : null;
 
   const autoStartGameInLobbyRef = useRef(false);
 
@@ -462,6 +475,9 @@ function App() {
       mecaxTaken: typeof raw.mecaxTaken === 'boolean' ? raw.mecaxTaken : false,
       custodiansClaimed: typeof raw.custodiansClaimed === 'boolean' ? raw.custodiansClaimed : false,
       agendaUnlocked: typeof raw.agendaUnlocked === 'boolean' ? raw.agendaUnlocked : false,
+      thundersEdgeCards: typeof raw.thundersEdgeCards === 'boolean' ? raw.thundersEdgeCards : undefined,
+      vpTarget: typeof raw.vpTarget === 'number' && raw.vpTarget > 0 ? raw.vpTarget : 10,
+      victoryAnnounced: typeof raw.victoryAnnounced === 'string' ? raw.victoryAnnounced : null,
       phaseChecklist: (raw.phaseChecklist && typeof raw.phaseChecklist === 'object') ? raw.phaseChecklist : undefined,
       objectiveRelay: objectiveRelayRaw
         ? {
@@ -547,65 +563,11 @@ function App() {
 
   // Initialize new game from setup form
   const handleStartGame = (setupData: GameSetupForm) => {
-    const players: Player[] = setupData.players.map((p, index) => ({
-      id: `player_${index}_${Date.now()}`,
-      name: p.name,
-      faction: p.faction,
-      color: p.color,
-      victoryPoints: 0,
-      publicObjectivesScored: 0,
-      secretObjectivesScored: 0,
-      totalTurns: 0,
-      totalTimeMs: 0,
-      timeByPhase: {
-        Strategy: 0,
-        Action: 0,
-        Status: 0,
-        Agenda: 0,
-      },
-      hasPassed: false,
-      strategyCard: undefined,
-      planets: [],
-    }));
-
-    const newGameState: GameState = {
-      players,
-      currentPlayerIndex: 0,
-      currentRound: 1,
-      currentPhase: 'Strategy',
-      speakerPlayerId: null,
-      activePlayerId: players[0]?.id ?? null,
-      gameStartTime: Date.now(),
-      totalPausedTimeMs: 0,
-      pauseStartTime: null,
-      objectives: [],
-      turns: [],
-      battles: [],
-      agendas: [],
-      currentTurnStartTime: null,
-      isGameActive: true,
-      phaseStartTime: Date.now(),
-      timeByPhase: {
-        Strategy: 0,
-        Action: 0,
-        Status: 0,
-        Agenda: 0,
-      },
-      vpHistory: [{
-        roundNumber: 1,
-        playerVPs: players.reduce((acc, p) => ({ ...acc, [p.id]: 0 }), {}),
-      }],
-      turnOrder: players.map(p => p.id),
-      mecaxTaken: false,
-      custodiansClaimed: false,
-      agendaUnlocked: false,
-      phaseChecklist: {},
-      objectiveRelay: {
-        revealedObjectives: [],
-        scoreRequests: [],
-      },
-      agendaVoteTracker: {},
-    };
+    const now = Date.now();
+    const players: Player[] = setupData.players.map((p, index) =>
+      createPlayer({ id: `player_${index}_${now}`, name: p.name, faction: p.faction, color: p.color })
+    );
+    const newGameState = createNewGameState(players, now, setupData.vpTarget ?? 10);
 
     setGameState(newGameState);
     setShowResumePrompt(false);
@@ -617,8 +579,27 @@ function App() {
     if (saved) {
       setGameState(saved);
       setShowResumePrompt(false);
+      setAppMode('solo');
     }
   };
+
+  // Discard the saved solo game without navigating away from mode selection.
+  const handleDiscardResume = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    setShowResumePrompt(false);
+    delete (window as any).__savedGameState;
+  };
+
+  // Small preview of the saved game, shown as a card on the mode-selection screen.
+  const savedResumeState = showResumePrompt
+    ? ((window as any).__savedGameState as GameState | undefined)
+    : undefined;
+  const resumeInfo = savedResumeState
+    ? {
+        round: savedResumeState.currentRound ?? 1,
+        playerCount: savedResumeState.players?.length ?? 0,
+      }
+    : null;
 
   // Start new game (clearing saved data)
   const handleNewGame = () => {
@@ -732,65 +713,10 @@ function App() {
     const actualPlayers = multiplayer.room.players.filter((p: any) => !p.isHost);
     
     // Convert multiplayer players to game players
-    const players: Player[] = actualPlayers.map((p: any) => ({
-      id: p.id,
-      name: p.name,
-      faction: p.faction || 'Unknown',
-      color: p.color || '#64748b',
-      victoryPoints: 0,
-      publicObjectivesScored: 0,
-      secretObjectivesScored: 0,
-      totalTurns: 0,
-      totalTimeMs: 0,
-      timeByPhase: {
-        Strategy: 0,
-        Action: 0,
-        Status: 0,
-        Agenda: 0,
-      },
-      hasPassed: false,
-      strategyCard: undefined,
-      planets: [],
-    }));
-
-    const newGameState: GameState = {
-      players,
-      currentPlayerIndex: 0,
-      currentRound: 1,
-      currentPhase: 'Strategy',
-      speakerPlayerId: null,
-      activePlayerId: players[0]?.id ?? null,
-      gameStartTime: Date.now(),
-      totalPausedTimeMs: 0,
-      pauseStartTime: null,
-      objectives: [],
-      turns: [],
-      battles: [],
-      agendas: [],
-      currentTurnStartTime: null,
-      isGameActive: true,
-      phaseStartTime: Date.now(),
-      timeByPhase: {
-        Strategy: 0,
-        Action: 0,
-        Status: 0,
-        Agenda: 0,
-      },
-      vpHistory: [{
-        roundNumber: 1,
-        playerVPs: players.reduce((acc, p) => ({ ...acc, [p.id]: 0 }), {}),
-      }],
-      turnOrder: players.map(p => p.id),
-      mecaxTaken: false,
-      custodiansClaimed: false,
-      agendaUnlocked: false,
-      phaseChecklist: {},
-      objectiveRelay: {
-        revealedObjectives: [],
-        scoreRequests: [],
-      },
-      agendaVoteTracker: {},
-    };
+    const players: Player[] = actualPlayers.map((p: any) =>
+      createPlayer({ id: p.id, name: p.name, faction: p.faction || 'Unknown', color: p.color || '#64748b' })
+    );
+    const newGameState = createNewGameState(players);
 
     setGameState(newGameState);
     
@@ -1024,229 +950,44 @@ function App() {
     };
   }, [appMode, gameState, multiplayer, toast]);
 
-  // Show resume prompt if we have a saved game
-  if (showResumePrompt) {
-    return (
-      <>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '100vh',
-            backgroundColor: '#050814',
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: '#0b1020',
-              border: '2px solid #374151',
-              padding: '40px',
-              borderRadius: '8px',
-              boxShadow: '0 0 30px rgba(0, 0, 0, 0.8)',
-              textAlign: 'center',
-              maxWidth: '500px',
-            }}
-          >
-            <h1 style={{ marginTop: 0, color: '#fbbf24', textShadow: '0 0 15px rgba(251, 191, 36, 0.3)' }}>
-              Twilight Imperium Game Tracker
-            </h1>
-            <p style={{ fontSize: '18px', marginBottom: '30px', color: '#9ca3af' }}>
-              A saved game was found. Would you like to resume or start a new game?
-            </p>
-            <button
-              onClick={handleResumeGame}
-              style={{
-                padding: '15px 30px',
-                fontSize: '18px',
-                marginRight: '15px',
-                cursor: 'pointer',
-                backgroundColor: '#10b981',
-                color: 'white',
-                border: 'none',
-                borderRadius: '5px',
-                fontWeight: '600',
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#059669';
-                e.currentTarget.style.boxShadow = '0 0 20px rgba(16, 185, 129, 0.5)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#10b981';
-                e.currentTarget.style.boxShadow = 'none';
-              }}
-            >
-              Resume Game
-            </button>
-            <button
-              onClick={handleNewGame}
-              style={{
-                padding: '15px 30px',
-                fontSize: '18px',
-                cursor: 'pointer',
-                backgroundColor: '#2563eb',
-                color: 'white',
-                border: 'none',
-                borderRadius: '5px',
-                fontWeight: '600',
-                transition: 'all 0.2s',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#1d4ed8';
-                e.currentTarget.style.boxShadow = '0 0 20px rgba(37, 99, 235, 0.5)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#2563eb';
-                e.currentTarget.style.boxShadow = 'none';
-              }}
-            >
-              Start New Game
-            </button>
-          </div>
-          <AudioControls />
-        </div>
-        <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
-      </>
-    );
-  }
-
   // Render based on app mode
   switch (appMode) {
     case 'selection':
       return (
         <>
-          <ModeSelection onSelectMode={handleSelectMode} />
+          <ModeSelection
+            onSelectMode={handleSelectMode}
+            resumeInfo={resumeInfo}
+            onResume={resumeInfo ? handleResumeGame : undefined}
+            onDiscardResume={resumeInfo ? handleDiscardResume : undefined}
+            onOpenLogin={() => setShowLoginModal(true)}
+            signedInLabel={signedInLabel}
+          />
+          <LoginModal
+            isOpen={showLoginModal}
+            onClose={() => setShowLoginModal(false)}
+            auth={auth}
+          />
           {showManualHostRejoin && (
-            <div
-              style={{
-                position: 'fixed',
-                inset: 0,
-                backgroundColor: 'rgba(5, 8, 20, 0.98)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                zIndex: 10002,
-              }}
-            >
-              <div
-                style={{
-                  backgroundColor: '#0b1020',
-                  border: '2px solid #fbbf24',
-                  borderRadius: '16px',
-                  padding: '28px',
-                  width: 'min(560px, 92vw)',
-                  boxShadow: '0 0 40px rgba(251, 191, 36, 0.18)',
-                }}
-              >
-                <h2 style={{ marginTop: 0, color: '#fbbf24' }}>Host Multiplayer</h2>
-                <div style={{ color: '#94a3b8', marginBottom: '16px', lineHeight: 1.4 }}>
-                  Create a new room, or rejoin an existing room by code using the saved host record.
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="ns-button ns-button--primary"
-                    disabled={isManualHostRejoining}
-                    onClick={handleCreateNewHostRoom}
-                  >
-                    Create New Room
-                  </button>
-                  <div style={{ color: '#64748b', fontSize: '12px' }}>or</div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '18px' }}>
-                  <input
-                    value={manualHostRoomCode}
-                    onChange={(e) => setManualHostRoomCode(e.target.value)}
-                    placeholder="ABC123"
-                    className="ns-input"
-                    style={{
-                      flex: 1,
-                      fontFamily: 'monospace',
-                      letterSpacing: '4px',
-                      textTransform: 'uppercase',
-                    }}
-                    maxLength={6}
-                    disabled={isManualHostRejoining}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        handleManualHostRejoin();
-                      }
-                    }}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="ns-button ns-button--ghost"
-                    disabled={isManualHostRejoining}
-                    onClick={() => {
-                      setShowManualHostRejoin(false);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="ns-button ns-button--primary"
-                    disabled={isManualHostRejoining}
-                    onClick={handleManualHostRejoin}
-                  >
-                    {isManualHostRejoining ? 'Rejoining…' : 'Rejoin Existing'}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <HostRoomDialog
+              roomCode={manualHostRoomCode}
+              onRoomCodeChange={setManualHostRoomCode}
+              busy={isManualHostRejoining}
+              onCreateNew={handleCreateNewHostRoom}
+              onRejoin={handleManualHostRejoin}
+              onCancel={() => setShowManualHostRejoin(false)}
+            />
           )}
 
           {pendingMultiplayerSession && (
-            <div
-              style={{
-                position: 'fixed',
-                inset: 0,
-                backgroundColor: 'rgba(5, 8, 20, 0.98)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                zIndex: 10001,
-              }}
-            >
-              <div
-                style={{
-                  backgroundColor: '#0b1020',
-                  border: '2px solid #14b8a6',
-                  borderRadius: '16px',
-                  padding: '32px',
-                  width: 'min(560px, 92vw)',
-                  boxShadow: '0 0 40px rgba(20, 184, 166, 0.25)',
-                }}
-              >
-                <h2 style={{ marginTop: 0, color: '#14b8a6' }}>Reconnect?</h2>
-                <div style={{ color: '#94a3b8', marginBottom: '20px', lineHeight: 1.4 }}>
-                  Saved multiplayer session found for room <strong style={{ color: '#e5e7eb' }}>{pendingMultiplayerSession.roomCode}</strong>
-                  {' '}as <strong style={{ color: '#e5e7eb' }}>{pendingMultiplayerSession.playerName}</strong>
-                  {pendingMultiplayerSession.isHost ? ' (Host)' : ''}.
-                </div>
-                <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                  <button
-                    onClick={handleForgetMultiplayerSession}
-                    disabled={isResumingMultiplayer}
-                    className="ns-button ns-button--ghost"
-                  >
-                    Forget
-                  </button>
-                  <button
-                    onClick={handleResumeMultiplayerSession}
-                    disabled={isResumingMultiplayer}
-                    className="ns-button ns-button--primary"
-                  >
-                    {isResumingMultiplayer ? 'Reconnecting…' : 'Reconnect'}
-                  </button>
-                </div>
-              </div>
-            </div>
+            <ReconnectDialog
+              roomCode={pendingMultiplayerSession.roomCode}
+              playerName={pendingMultiplayerSession.playerName}
+              isHost={Boolean(pendingMultiplayerSession.isHost)}
+              busy={isResumingMultiplayer}
+              onForget={handleForgetMultiplayerSession}
+              onReconnect={handleResumeMultiplayerSession}
+            />
           )}
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
@@ -1255,18 +996,20 @@ function App() {
     case 'host-lobby':
       return (
         <>
-          <HostLobby
-            roomCode={roomCode}
-            players={multiplayer.room?.players || []}
-            onlinePlayerIds={multiplayer.onlinePlayerIds}
-            connectionStatus={multiplayer.connectionStatus}
-            onStartGame={handleHostStartGame}
-            onCancel={() => {
-              multiplayer.disconnect();
-              localStorage.removeItem('multiplayer-session');
-              setAppMode('selection');
-            }}
-          />
+          <Suspense fallback={<LoadingPanel />}>
+            <HostLobby
+              roomCode={roomCode}
+              players={multiplayer.room?.players || []}
+              onlinePlayerIds={multiplayer.onlinePlayerIds}
+              connectionStatus={multiplayer.connectionStatus}
+              onStartGame={handleHostStartGame}
+              onCancel={() => {
+                multiplayer.disconnect();
+                localStorage.removeItem('multiplayer-session');
+                setAppMode('selection');
+              }}
+            />
+          </Suspense>
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
       );
@@ -1274,11 +1017,13 @@ function App() {
     case 'player-join':
       return (
         <>
-          <PlayerJoin
-            onJoin={handlePlayerJoin}
-            onBack={() => setAppMode('selection')}
-            initialRoomCode={roomCode}
-          />
+          <Suspense fallback={<LoadingPanel />}>
+            <PlayerJoin
+              onJoin={handlePlayerJoin}
+              onBack={() => setAppMode('selection')}
+              initialRoomCode={roomCode}
+            />
+          </Suspense>
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
       );
@@ -1286,23 +1031,25 @@ function App() {
     case 'player-game':
       return (
         <>
-          <PlayerView
-            roomCode={roomCode}
-            roomId={multiplayer.roomId}
-            playerId={playerId}
-            playerName={playerName}
-            room={multiplayer.room}
-            gameState={gameState}
-            selectFaction={multiplayer.selectFaction}
-            toggleReady={multiplayer.toggleReady}
-            sendAction={multiplayer.sendAction}
-            isConnected={multiplayer.isConnected}
-            onLeave={() => {
-              multiplayer.disconnect();
-              localStorage.removeItem('multiplayer-session');
-              setAppMode('selection');
-            }}
-          />
+          <Suspense fallback={<LoadingPanel />}>
+            <PlayerView
+              roomCode={roomCode}
+              roomId={multiplayer.roomId}
+              playerId={playerId}
+              playerName={playerName}
+              room={multiplayer.room}
+              gameState={gameState}
+              selectFaction={multiplayer.selectFaction}
+              toggleReady={multiplayer.toggleReady}
+              sendAction={multiplayer.sendAction}
+              isConnected={multiplayer.isConnected}
+              onLeave={() => {
+                multiplayer.disconnect();
+                localStorage.removeItem('multiplayer-session');
+                setAppMode('selection');
+              }}
+            />
+          </Suspense>
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
       );
@@ -1310,11 +1057,13 @@ function App() {
     case 'metrics':
       return (
         <>
-          <MetricsDashboard
-            onBack={() => {
-              setAppMode('selection');
-            }}
-          />
+          <Suspense fallback={<LoadingPanel />}>
+            <MetricsDashboard
+              onBack={() => {
+                setAppMode('selection');
+              }}
+            />
+          </Suspense>
           <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
         </>
       );
@@ -1330,6 +1079,13 @@ function App() {
               onNewGame={handleNewGame}
               roomCode={roomCode}
               toast={toast}
+              auth={auth}
+              onOpenLogin={() => setShowLoginModal(true)}
+            />
+            <LoginModal
+              isOpen={showLoginModal}
+              onClose={() => setShowLoginModal(false)}
+              auth={auth}
             />
             <AudioControls />
             <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
@@ -1389,6 +1145,13 @@ function App() {
               onUpdateGameState={handleUpdateGameState}
               onNewGame={handleNewGame}
               toast={toast}
+              auth={auth}
+              onOpenLogin={() => setShowLoginModal(true)}
+            />
+            <LoginModal
+              isOpen={showLoginModal}
+              onClose={() => setShowLoginModal(false)}
+              auth={auth}
             />
             <ToastContainer toasts={toast.toasts} onRemove={toast.removeToast} />
           </>

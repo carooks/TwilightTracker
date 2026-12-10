@@ -1,6 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
-import { BattleCanvas } from './BattleCanvasPixi';
+import { MyAllTimeStats } from './stats/MyAllTimeStats';
+import { BattleCanvas } from './BattleCanvas';
 import { useBattleSync } from '../hooks/useBattleSync';
+import { FactionGrid } from './factions/FactionGrid';
+import { FactionCardModal } from './factions/FactionCard';
+import { lazyNamed, Suspense } from '../lib/lazyNamed';
+import { strategyCardFromLabel } from '../data/strategyCards';
+import { StrategyCardReference } from './reference/StrategyCardReference';
+import { LawsInPlay } from './reference/LawsInPlay';
+import { vpTarget } from '../lib/victory';
+
+const RulebookViewer = lazyNamed(() => import('./RulebookViewer'), 'RulebookViewer');
 
 const COLOR_PALETTE = [
   '#dc2626', '#ef4444', '#f97316', '#f59e0b', '#fbbf24', '#eab308',
@@ -9,65 +19,6 @@ const COLOR_PALETTE = [
   '#be123c', '#991b1b', '#78716c', '#64748b', '#cbd5e1', '#65a30d',
 ];
 
-const FACTIONS = [
-  // Base Game
-  { name: 'The Arborec', color: '#22c55e' },
-  { name: 'The Barony of Letnev', color: '#dc2626' },
-  { name: 'The Clan of Saar', color: '#f59e0b' },
-  { name: 'The Embers of Muaat', color: '#f97316' },
-  { name: 'The Emirates of Hacan', color: '#fbbf24' },
-  { name: 'The Federation of Sol', color: '#3b82f6' },
-  { name: 'The Ghosts of Creuss', color: '#8b5cf6' },
-  { name: 'The L1Z1X Mindnet', color: '#64748b' },
-  { name: 'The Mentak Coalition', color: '#f43f5e' },
-  { name: 'The Naalu Collective', color: '#84cc16' },
-  { name: 'The Nekro Virus', color: '#7c3aed' },
-  { name: 'Sardakk N\'orr', color: '#ef4444' },
-  { name: 'The Universities of Jol-Nar', color: '#06b6d4' },
-  { name: 'The Winnu', color: '#eab308' },
-  { name: 'The Xxcha Kingdom', color: '#10b981' },
-  { name: 'The Yin Brotherhood', color: '#6366f1' },
-  { name: 'The Yssaril Tribes', color: '#14b8a6' },
-  // PoK Expansion
-  { name: 'The Argent Flight', color: '#cbd5e1' },
-  { name: 'The Empyrean', color: '#a78bfa' },
-  { name: 'The Mahact Gene-Sorcerers', color: '#be123c' },
-  { name: 'The Naaz-Rokha Alliance', color: '#65a30d' },
-  { name: 'The Nomad', color: '#78716c' },
-  { name: 'The Titans of Ul', color: '#0ea5e9' },
-  { name: 'The Vuil\'raith Cabal', color: '#991b1b' },
-  // Discordant Stars
-  { name: 'The Augurs of Ilyxum', color: '#8b5cf6' },
-  { name: 'The Bentor Conglomerate', color: '#f59e0b' },
-  { name: 'The Berserkers of Kjalengard', color: '#dc2626' },
-  { name: 'The Celdauri Trade Confederation', color: '#fbbf24' },
-  { name: 'The Cheiran Hordes', color: '#ef4444' },
-  { name: 'The Collegium of Science', color: '#06b6d4' },
-  { name: 'The Dih-Mohn Flotilla', color: '#64748b' },
-  { name: 'The Edyn Mandate', color: '#10b981' },
-  { name: 'The Florzen Profiteers', color: '#84cc16' },
-  { name: 'The Free Systems Pact', color: '#cbd5e1' },
-  { name: 'The Ghemina Raiders', color: '#f43f5e' },
-  { name: 'The Ghoti Wayfarers', color: '#0ea5e9' },
-  { name: 'The Gledge Union', color: '#eab308' },
-  { name: 'The Glimmer of Mortheus', color: '#a78bfa' },
-  { name: 'The Kortali Tribunal', color: '#78716c' },
-  { name: 'The Kyro Sodality', color: '#14b8a6' },
-  { name: 'The L\'tokk Khrask', color: '#991b1b' },
-  { name: 'The Li-Zho Dynasty', color: '#be123c' },
-  { name: 'The Mirveda Protectorate', color: '#22c55e' },
-  { name: 'The Monks of Kolume', color: '#6366f1' },
-  { name: 'The Myko-Mentori', color: '#65a30d' },
-  { name: 'The Nivyn Star Kings', color: '#7c3aed' },
-  { name: 'The Olradin League', color: '#3b82f6' },
-  { name: 'The Roh\'Dhna Mechatronics', color: '#f97316' },
-  { name: 'The Savages of Cymiae', color: '#f59e0b' },
-  { name: 'The Shipwrights of Axis', color: '#64748b' },
-  { name: 'The Tnelis Syndicate', color: '#fbbf24' },
-  { name: 'The Vaden Banking Clans', color: '#10b981' },
-  { name: 'The Vaylerian Scourge', color: '#dc2626' },
-  { name: 'The Zelian Purifier', color: '#8b5cf6' },
-];
 
 interface PlayerViewProps {
   roomCode: string;
@@ -95,6 +46,7 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameS
   const [showRules, setShowRules] = useState(false);
   const [showMetrics, setShowMetrics] = useState(false);
   const [showQuickRef, setShowQuickRef] = useState(false);
+  const [showFactionCard, setShowFactionCard] = useState(false);
   const [planets, setPlanets] = useState<{name: string, resources: number, influence: number}[]>([]);
   const [newPlanet, setNewPlanet] = useState({ name: '', resources: 0, influence: 0 });
 
@@ -272,69 +224,11 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameS
           </button>
         </div>
 
-        {/* Faction Grid */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
-          gap: '12px',
-        }}>
-          {FACTIONS.map((faction) => {
-            const isSelected = selectedFaction === faction.name;
-            const isTaken = room?.players.some((p: any) => p.faction === faction.name && p.id !== playerId);
-            
-            return (
-              <button
-                key={faction.name}
-                onClick={() => !isTaken && handleSelectFaction(faction.name, faction.color)}
-                onTouchEnd={(e) => {
-                  if (!isTaken) {
-                    e.preventDefault();
-                    handleSelectFaction(faction.name, faction.color);
-                  }
-                }}
-                disabled={isTaken}
-                style={{
-                  backgroundColor: isSelected ? '#111827' : '#0b1020',
-                  border: `3px solid ${isSelected ? faction.color : isTaken ? '#334155' : '#334155'}`,
-                  borderRadius: '12px',
-                  padding: '16px 12px',
-                  cursor: isTaken ? 'not-allowed' : 'pointer',
-                  opacity: isTaken ? 0.4 : 1,
-                  transition: 'all 0.2s',
-                  textAlign: 'center',
-                  touchAction: 'manipulation',
-                  WebkitTapHighlightColor: 'transparent',
-                }}
-              >
-                <div style={{
-                  width: '24px',
-                  height: '24px',
-                  borderRadius: '50%',
-                  backgroundColor: faction.color,
-                  margin: '0 auto 8px',
-                  border: '2px solid #fff',
-                }} />
-                <div style={{
-                  color: isSelected ? faction.color : '#f1f5f9',
-                  fontSize: '13px',
-                  fontWeight: isSelected ? '600' : '400',
-                  lineHeight: '1.3',
-                }}>
-                  {faction.name}
-                </div>
-                {isTaken && (
-                  <div style={{
-                    color: '#64748b',
-                    fontSize: '10px',
-                    marginTop: '4px',
-                  }}>
-                    Taken
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <FactionGrid
+          selectedFaction={selectedFaction}
+          takenBy={(name) => room?.players.some((p: any) => p.faction === name && p.id !== playerId)}
+          onSelect={handleSelectFaction}
+        />
 
         {selectedFaction && (
           <div style={{
@@ -722,24 +616,66 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameS
             {currentPlayer?.faction}
           </h1>
           <p style={{ color: '#64748b', fontSize: '11px' }}>
-            {playerName} • Round {gameState?.currentRound || 1} • {gameState?.currentPhase || 'Strategy'}{speakerName ? ` • Speaker: ${speakerName}` : ''}
+            {playerName} • {playerGameState?.victoryPoints ?? 0}/{vpTarget(gameState ?? {})} VP • Round {gameState?.currentRound || 1} • {gameState?.currentPhase || 'Strategy'}{speakerName ? ` • Speaker: ${speakerName}` : ''}
           </p>
         </div>
-        <button
-          onClick={onLeave}
-          style={{
-            backgroundColor: '#1e293b',
-            color: '#94a3b8',
-            border: '2px solid #334155',
-            borderRadius: '8px',
-            padding: '6px 12px',
-            fontSize: '12px',
-            cursor: 'pointer',
-          }}
-        >
-          Leave
-        </button>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          {currentPlayer?.faction && (
+            <button
+              onClick={() => setShowFactionCard(true)}
+              style={{
+                backgroundColor: '#1e293b',
+                color: '#5eead4',
+                border: '2px solid #14b8a6',
+                borderRadius: '8px',
+                padding: '6px 12px',
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              My faction
+            </button>
+          )}
+          <button
+            onClick={onLeave}
+            style={{
+              backgroundColor: '#1e293b',
+              color: '#94a3b8',
+              border: '2px solid #334155',
+              borderRadius: '8px',
+              padding: '6px 12px',
+              fontSize: '12px',
+              cursor: 'pointer',
+            }}
+          >
+            Leave
+          </button>
+        </div>
       </div>
+      {showFactionCard && currentPlayer?.faction && (
+        <FactionCardModal
+          factionName={currentPlayer.faction}
+          playerName={playerName}
+          onClose={() => setShowFactionCard(false)}
+        />
+      )}
+
+      {/* My strategy card and the laws in play */}
+      {strategyCardFromLabel(playerGameState?.strategyCard) && (
+        <details open={gameState?.currentPhase === 'Action'} style={{ marginBottom: '16px' }}>
+          <summary style={{ cursor: 'pointer', color: '#fbbf24', fontWeight: 600, fontSize: '14px', padding: '4px 0' }}>
+            My strategy card: {strategyCardFromLabel(playerGameState?.strategyCard)!.name}
+          </summary>
+          <div style={{ marginTop: '8px' }}>
+            <StrategyCardReference
+              only={[strategyCardFromLabel(playerGameState?.strategyCard)!.number]}
+              thundersEdge={gameState?.thundersEdgeCards !== false}
+              compact
+            />
+          </div>
+        </details>
+      )}
+      {Array.isArray(gameState?.agendas) && <LawsInPlay agendas={gameState.agendas} hideWhenEmpty />}
 
       {/* Objectives (Relay) */}
       <div style={{
@@ -1137,53 +1073,10 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameS
         </button>
       </div>
 
-      {/* Rules Modal */}
       {showRules && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundColor: 'rgba(5, 8, 20, 0.95)',
-          zIndex: 9999,
-          overflowY: 'auto',
-          padding: '16px',
-        }}>
-          <div style={{
-            backgroundColor: '#0b1020',
-            border: '2px solid #fbbf24',
-            borderRadius: '12px',
-            padding: '16px',
-            maxWidth: '600px',
-            margin: '0 auto',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2 style={{ color: '#fbbf24', fontSize: '18px', fontWeight: 'bold' }}>📖 Game Rules</h2>
-              <button onClick={() => setShowRules(false)} style={{
-                backgroundColor: 'transparent',
-                color: '#94a3b8',
-                border: 'none',
-                fontSize: '24px',
-                cursor: 'pointer',
-              }}>×</button>
-            </div>
-            <div style={{ color: '#94a3b8', fontSize: '13px', lineHeight: '1.6' }}>
-              <h3 style={{ color: '#fbbf24', fontSize: '14px', marginTop: '12px', marginBottom: '8px' }}>Phase Order:</h3>
-              <ol style={{ paddingLeft: '20px', marginBottom: '12px' }}>
-                <li>Strategy Phase - Pick strategy cards</li>
-                <li>Action Phase - Take turns activating systems</li>
-                <li>Status Phase - Score objectives, ready cards</li>
-                <li>Agenda Phase - Vote on galactic laws</li>
-              </ol>
-              <h3 style={{ color: '#fbbf24', fontSize: '14px', marginTop: '12px', marginBottom: '8px' }}>Victory Conditions:</h3>
-              <p>First to 10 Victory Points wins!</p>
-              <ul style={{ paddingLeft: '20px', marginTop: '8px' }}>
-                <li>Public Objectives (2 VP each)</li>
-                <li>Secret Objectives (1 VP each)</li>
-                <li>Control Mecatol Rex (1 VP)</li>
-                <li>Complete Secret Agenda (varies)</li>
-              </ul>
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <RulebookViewer isOpen onClose={() => setShowRules(false)} />
+        </Suspense>
       )}
 
       {/* Metrics Modal */}
@@ -1214,6 +1107,7 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameS
                 cursor: 'pointer',
               }}>×</button>
             </div>
+            <h3 style={{ color: '#14b8a6', fontSize: '14px', margin: '0 0 8px' }}>This game</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div style={{ backgroundColor: '#111827', borderRadius: '8px', padding: '12px' }}>
                 <div style={{ color: '#14b8a6', fontSize: '12px', marginBottom: '4px' }}>Total Time Played</div>
@@ -1240,6 +1134,8 @@ export function PlayerView({ roomCode, roomId, playerId, playerName, room, gameS
                 </div>
               </div>
             </div>
+            <h3 style={{ color: '#14b8a6', fontSize: '14px', margin: '18px 0 8px' }}>All games</h3>
+            <MyAllTimeStats name={playerGameState?.name || playerName} />
           </div>
         </div>
       )}

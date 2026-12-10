@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Player, CombatUnit, CombatStep } from '../types';
 import { rollD10 } from '../utils/dice';
 import { ManualDiceEntry } from './ManualDiceEntry';
-import { BattleCanvas } from './BattleCanvasPixi';
+import { BattleCanvas } from './BattleCanvas';
 
 interface GroundCombatSimulatorProps {
   players: Player[];
@@ -172,7 +172,7 @@ function DiceRoller({
       const diceUpToThis = forces.slice(0, i + 1).reduce((s, u) => s + u.attack, 0);
       return idx < diceUpToThis;
     });
-    return unitIndex >= 0 && roll <= forces[unitIndex].combat;
+    return unitIndex >= 0 && roll >= forces[unitIndex].combat;
   }).length;
 
   const handleRoll = () => {
@@ -256,7 +256,7 @@ function DiceRoller({
                   width: '28px',
                   height: '28px',
                   borderRadius: '4px',
-                  background: roll <= (forces[idx]?.combat ?? 8) ? '#4ade80' : '#6b7280',
+                  background: roll >= (forces[idx]?.combat ?? 8) ? '#4ade80' : '#6b7280',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -676,7 +676,7 @@ export function GroundCombatSimulator({ players, currentPlayerId, isHost }: Grou
                             width: '30px',
                             height: '30px',
                             borderRadius: '6px',
-                            background: r <= 6 ? '#4ade80' : '#6b7280',
+                            background: r >= 6 ? '#4ade80' : '#6b7280',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -690,7 +690,7 @@ export function GroundCombatSimulator({ players, currentPlayerId, isHost }: Grou
                     </div>
 
                     {(() => {
-                      const hits = spaceCannonRolls.filter((r) => r <= 6).length;
+                      const hits = spaceCannonRolls.filter((r) => r >= 6).length;
                       return (
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                           <div style={{ color: '#4ade80', fontWeight: 700 }}>{hits} Hit{hits === 1 ? '' : 's'}</div>
@@ -774,7 +774,7 @@ export function GroundCombatSimulator({ players, currentPlayerId, isHost }: Grou
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
                       {bombardmentRolls.map((r, idx) => {
                         const hitOn = bombardmentThresholds[idx] ?? 5;
-                        const isHit = r <= hitOn;
+                        const isHit = r >= hitOn;
                         return (
                           <div
                             key={idx}
@@ -798,7 +798,7 @@ export function GroundCombatSimulator({ players, currentPlayerId, isHost }: Grou
                     </div>
 
                     {(() => {
-                      const hits = bombardmentRolls.filter((r, idx) => r <= (bombardmentThresholds[idx] ?? 5)).length;
+                      const hits = bombardmentRolls.filter((r, idx) => r >= (bombardmentThresholds[idx] ?? 5)).length;
                       return (
                         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
                           <div style={{ color: '#4ade80', fontWeight: 700 }}>{hits} Hit{hits === 1 ? '' : 's'}</div>
@@ -858,13 +858,13 @@ export function GroundCombatSimulator({ players, currentPlayerId, isHost }: Grou
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
             <div className="ns-panel" style={{ padding: '16px' }}>
               <h4 style={{ color: '#ff6ec7', marginBottom: '8px' }}>
-                {attacker?.name || 'Attacker'} - Takes {defenderRolls.filter((r) => r <= 8).length} Hits
+                {attacker?.name || 'Attacker'} - Takes {defenderRolls.filter((r) => r >= 8).length} Hits
               </h4>
               <div style={{ fontSize: '14px', color: '#b8b8ff' }}>Forces: {attackerForces.length} units</div>
             </div>
             <div className="ns-panel" style={{ padding: '16px' }}>
               <h4 style={{ color: '#b8b8ff', marginBottom: '8px' }}>
-                {defender?.name || 'Defender'} - Takes {attackerRolls.filter((r) => r <= 8).length} Hits
+                {defender?.name || 'Defender'} - Takes {attackerRolls.filter((r) => r >= 8).length} Hits
               </h4>
               <div style={{ fontSize: '14px', color: '#b8b8ff' }}>Forces: {defenderForces.length} units</div>
             </div>

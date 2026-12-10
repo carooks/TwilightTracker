@@ -4,15 +4,17 @@
   command = "npm run build"
   publish = "dist"
 
+[build.environment]
+  # Vite 8 needs Node 20.19+ or 22.12+
+  NODE_VERSION = "22"
+
 # Production-only environment variables
 [context.production.environment]
   # NOTE: Do NOT hard-code Supabase credentials in this repo.
   # Configure these in the Netlify UI (Site settings → Environment variables) and trigger a rebuild.
   # - VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
   # - VITE_SUPABASE_ANON_KEY=<your-public-anon-jwt>
-  # Hardware bridge runs on Railway and uses WebSocket on /hardware-ws
-  VITE_HARDWARE_BRIDGE_API = "https://twilighttracker-production.up.railway.app"
-  VITE_HARDWARE_BRIDGE_URL = "wss://twilighttracker-production.up.railway.app/hardware-ws"
+  # Wireless controllers publish to Supabase Realtime; no bridge server or extra variables needed.
 
 # Redirect all routes to index.html for client-side routing
 [[redirects]]
@@ -36,10 +38,5 @@
     Cache-Control = "public, max-age=31536000, immutable"
 
 # Environment variables - Set these in Netlify dashboard:
-# VITE_API_URL = "https://your-railway-url.up.railway.app"
 # VITE_SUPABASE_URL = "your-supabase-url"
 # VITE_SUPABASE_ANON_KEY = "your-supabase-anon-key"
-#+#+#+#+
-# Hardware bridge (optional):
-# VITE_HARDWARE_BRIDGE_API = "https://twilighttracker-production.up.railway.app"
-# VITE_HARDWARE_BRIDGE_URL = "wss://twilighttracker-production.up.railway.app/hardware-ws"

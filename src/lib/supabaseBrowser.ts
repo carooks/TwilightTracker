@@ -2,8 +2,13 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 // Browser-safe Supabase client.
 // Uses Vite's build-time env vars and defends against accidentally bundling admin keys.
-const supabaseUrlRaw = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKeyRaw = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+// Fallback: /config.js can set window.TT_CONFIG at runtime, so a prebuilt
+// dist folder (e.g. a Netlify drag-and-drop deploy) can be pointed at Supabase
+// without rebuilding. Build-time VITE_* values win when both are present.
+const runtimeConfig: { SUPABASE_URL?: string; SUPABASE_ANON_KEY?: string } =
+  (typeof window !== 'undefined' && (window as any).TT_CONFIG) || {};
+const supabaseUrlRaw = import.meta.env.VITE_SUPABASE_URL || runtimeConfig.SUPABASE_URL || '';
+const supabaseAnonKeyRaw = import.meta.env.VITE_SUPABASE_ANON_KEY || runtimeConfig.SUPABASE_ANON_KEY || '';
 
 function normalizeSupabaseUrl(raw: string): string {
   const trimmed = (raw || '').trim();
