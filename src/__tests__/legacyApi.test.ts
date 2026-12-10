@@ -4,7 +4,8 @@ import { createApi, routePath, type ApiDeps, type BindingRow, type Json, type Pl
 function fakeDeps(overrides: Partial<ApiDeps> = {}) {
   const rooms: RoomRow[] = [{ id: 'room-1', code: 'ABC234', status: 'in-progress', max_players: 8, created_at: new Date().toISOString() }];
   const players: Array<PlayerRow & { room_id: string }> = [
-    { id: 'p1', room_id: 'room-1', name: 'Alice', is_host: true },
+    { id: 'h0', room_id: 'room-1', name: 'Host', is_host: true },
+    { id: 'p1', room_id: 'room-1', name: 'Alice' },
     { id: 'p2', room_id: 'room-1', name: 'Bob' },
   ];
   const states = new Map<string, Json>();
@@ -120,6 +121,31 @@ describe('legacy REST API (ti4-api edge function)', () => {
     const reset = await (await api(post('/api/rooms/ABC234/reset-all', {}))).json();
     expect(reset.success).toBe(true);
     expect(reset.players.every((p: Json) => p.hasPassed === false)).toBe(true);
+  });
+
+  it('never gives the host a seat', async () => {
+    const { api, states } = fakeDeps();
+    // The fake room has a host row ("Host") plus Alice and Bob.
+    const list = await (await api(get('/api/rooms/ABC234/players'))).json();
+    expect(list.players.map((p: Json) => p.name)).toEqual(['Alice', 'Bob']);
+    expect((states.get('room-1') as { players: Json[] }).players).toHaveLength(2);
+  });
+
+  it('removes a host seat from a state seeded by the old code', async () => {
+    const { api, states } = fakeDeps();
+    states.set('room-1', {
+      players: [{ id: 'p1', name: 'Alice', isHost: true }, { id: 'p2', name: 'Bob', isHost: false }],
+      currentPhase: 'Lobby',
+      currentPlayerIndex: 0,
+      speakerPlayerId: 'p1',
+      turnOrder: [],
+    });
+    const list = await (await api(get('/api/rooms/ABC234/players'))).json();
+    expect(list.players.map((p: Json) => p.name)).toEqual(['Bob']);
+    expect(list.activePlayerId).toBe('p2');
+    const saved = states.get('room-1') as Json & { players: Json[] };
+    expect(saved.players).toHaveLength(1);
+    expect(saved.speakerPlayerId).toBeNull();
   });
 
   it('respects Action-phase turn order and skips passed players', async () => {

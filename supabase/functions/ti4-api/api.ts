@@ -111,7 +111,11 @@ export function normalizeTableCode(raw: unknown): string {
 }
 
 export function createMinimalGameStateFromPlayers(players: PlayerRow[]): State {
+  // The host row is the person running the tracker, not a seat at the table.
+  // The site never gives it a seat, so neither do we (an 8-player game would
+  // otherwise get 9 players and stall at the strategy phase).
   const normalized = (players || [])
+    .filter((p) => !p?.is_host)
     .map((p) => ({
       id: p?.id ?? null,
       name: p?.name ?? null,
@@ -244,6 +248,19 @@ export function pickBestCurrentPlayerIndex(state: State): number {
   return bounded;
 }
 
+/** Drop host entries (isHost: true) from a state's players and turn order. Returns true if any were removed. */
+export function removeHostSeats(state: State): boolean {
+  if (!Array.isArray(state.players)) return false;
+  const hostIds = new Set(state.players.filter((p) => p?.isHost === true).map((p) => p.id));
+  if (hostIds.size === 0) return false;
+  state.players = state.players.filter((p) => !hostIds.has(p.id));
+  if (Array.isArray(state.turnOrder)) state.turnOrder = (state.turnOrder as unknown[]).filter((id) => !hostIds.has(id));
+  if (hostIds.has(state.speakerPlayerId)) state.speakerPlayerId = null;
+  state.currentPlayerIndex = pickBestCurrentPlayerIndex(state);
+  state.activePlayerId = resolveActivePlayerId(state) ?? null;
+  return true;
+}
+
 const passSummary = (state: State) =>
   state.players.map((p) => ({ id: p?.id ?? null, name: p?.name ?? null, hasPassed: Boolean(p?.hasPassed) }));
 
@@ -276,7 +293,12 @@ export function createApi(deps: ApiDeps) {
 
   async function ensureState(roomId: string): Promise<State> {
     const existing = await deps.loadState(roomId);
-    if (existing && typeof existing === 'object') return existing as State;
+    if (existing && typeof existing === 'object') {
+      const loaded = existing as State;
+      // Older seeds gave the host a seat; take it away before anyone acts on it.
+      if (removeHostSeats(loaded)) await deps.saveState(roomId, loaded);
+      return loaded;
+    }
     const state = createMinimalGameStateFromPlayers(await deps.listPlayers(roomId));
     await deps.saveState(roomId, state);
     return state;
