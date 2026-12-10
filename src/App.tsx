@@ -362,7 +362,8 @@ function App() {
 
     const playersRaw = Array.isArray(raw.players) ? raw.players : [];
     const players: Player[] = playersRaw
-      .filter((p: any) => p && typeof p === 'object')
+      // The host runs the tracker and never has a seat (isHost comes from lobby states).
+      .filter((p: any) => p && typeof p === 'object' && p.isHost !== true)
       .map((p: any, index: number) => {
         const id = typeof p.id === 'string' && p.id ? p.id : `player_${index}_${Date.now()}`;
         const name = typeof p.name === 'string' ? p.name : `Player ${index + 1}`;
