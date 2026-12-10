@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FactionPicker } from './factions/FactionPicker';
+import { PlayerStatsView } from './stats/PlayerStatsView';
 import { getSupabaseBrowserClient, supabaseBrowserConfigError } from '../lib/supabaseBrowser';
 import type { Session } from '@supabase/supabase-js';
 import { useToast } from '../hooks/useToast';
@@ -46,8 +48,8 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
   const [draftPlayers, setDraftPlayers] = useState<DraftPlayerResult[]>([]);
   const [isSavingGame, setIsSavingGame] = useState(false);
 
-  const [historySessions, setHistorySessions] = useState<any[]>([]);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  // Bumped after a save or claim so the stats reload.
+  const [statsRefresh, setStatsRefresh] = useState(0);
 
   const configError = supabaseBrowserConfigError;
 
@@ -150,25 +152,6 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
     );
   };
 
-  const loadHistory = async () => {
-    if (!supabase || !session) return;
-    setIsLoadingHistory(true);
-    try {
-      const { data, error } = await supabase
-        .from('tt_game_sessions')
-        .select('id,played_at,duration_minutes,room_code,notes,created_at,tt_game_results(player_profile_id,player_name,faction,points,is_winner)')
-        .order('played_at', { ascending: false })
-        .limit(50);
-
-      if (error) throw error;
-      setHistorySessions(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.warn('Failed to load history:', e);
-    } finally {
-      setIsLoadingHistory(false);
-    }
-  };
-
   useEffect(() => {
     if (!session) return;
     loadProfiles();
@@ -178,11 +161,6 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     if (profiles.length) autoMapDraftPlayersToProfiles(profiles);
   }, [profiles]);
-
-  useEffect(() => {
-    if (!session) return;
-    loadHistory();
-  }, [session]);
 
   const isReadyToSaveGame = useMemo(() => {
     if (!session) return false;
@@ -254,7 +232,6 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
     await supabase.auth.signOut();
     setSession(null);
     setProfiles([]);
-    setHistorySessions([]);
   };
 
   const saveGameToHistory = async () => {
@@ -310,7 +287,7 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
       setDraftDurationMinutes('');
       setDraftNotes('');
       setDraftRoomCode('');
-      await loadHistory();
+      setStatsRefresh((n) => n + 1);
     } catch (e: any) {
       const msg = typeof e?.message === 'string' ? e.message : 'Could not save game';
       toast.error(msg);
@@ -329,7 +306,7 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
       if (n > 0) toast.success(`Claimed ${n} result${n === 1 ? '' : 's'}`);
       else toast.info('No unclaimed results matched your display name');
 
-      await loadHistory();
+      setStatsRefresh((n) => n + 1);
     } catch (e: any) {
       const msg = typeof e?.message === 'string' ? e.message : 'Could not claim past results';
       toast.error(msg);
@@ -377,7 +354,8 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
             </div>
 
             <div style={{ marginTop: 10, color: '#94a3b8', lineHeight: 1.5 }}>
-              Sign in to save games and see your personal history.
+              Games you finish in the tracker show up here on their own. Sign in to log games played without the tracker and to link
+              your results to your account.
             </div>
 
             <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
@@ -398,6 +376,7 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
             </div>
           </>
         )}
+        <PlayerStatsView supabase={supabase} refreshKey={statsRefresh} signedIn={false} />
       </div>
     );
   }
@@ -416,6 +395,8 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
           <div style={{ marginTop: 8, color: '#64748b', fontSize: 12 }}>Signed in</div>
         </>
       )}
+
+      <PlayerStatsView supabase={supabase} refreshKey={statsRefresh} signedIn />
 
       {!hasProfileRow && (
         <>
@@ -561,18 +542,18 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
                             ))}
                           </select>
                         </label>
-                        <label style={{ color: '#94a3b8', fontSize: 12 }}>
+                        <div style={{ color: '#94a3b8', fontSize: 12 }}>
                           Faction
-                          <input
-                            className="ns-input"
-                            value={p.faction}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setDraftPlayers((prev) => prev.map((x, i) => (i === idx ? { ...x, faction: v } : x)));
-                            }}
-                            style={{ width: '100%', marginTop: 6 }}
-                          />
-                        </label>
+                          <div style={{ marginTop: 6 }}>
+                            <FactionPicker
+                              value={p.faction}
+                              onChange={(v) =>
+                                setDraftPlayers((prev) => prev.map((x, i) => (i === idx ? { ...x, faction: v } : x)))
+                              }
+                              inputStyle={{ width: '100%' }}
+                            />
+                          </div>
+                        </div>
                         <label style={{ color: '#94a3b8', fontSize: 12 }}>
                           VP
                           <input
@@ -616,68 +597,6 @@ export function MetricsDashboard({ onBack }: { onBack: () => void }) {
             </>
           )}
 
-          {renderPanel(
-            <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ color: '#e5e7eb', fontWeight: 700 }}>Your recent games</div>
-                <button
-                  className="ns-button ns-button--ghost"
-                  disabled={isLoadingHistory}
-                  onClick={loadHistory}
-                >
-                  Refresh
-                </button>
-              </div>
-
-              {isLoadingHistory ? (
-                <div style={{ marginTop: 10, color: '#94a3b8' }}>Loading…</div>
-              ) : historySessions.length === 0 ? (
-                <div style={{ marginTop: 10, color: '#64748b' }}>No saved games yet.</div>
-              ) : (
-                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {historySessions.map((s: any) => {
-                    const results = Array.isArray(s.tt_game_results) ? s.tt_game_results : [];
-                    const playedAt = s.played_at;
-                    const duration = typeof s.duration_minutes === 'number' ? `${s.duration_minutes}m` : '—';
-                    const winners = results.filter((r: any) => r.is_winner).map((r: any) => r.player_name).join(', ');
-                    return (
-                      <div key={s.id} className="ns-panel" style={{ padding: 12 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                          <div style={{ color: '#e5e7eb', fontWeight: 700 }}>{playedAt}</div>
-                          <div style={{ color: '#94a3b8', fontSize: 12 }}>{duration}{s.room_code ? ` • ${s.room_code}` : ''}</div>
-                        </div>
-                        <div style={{ marginTop: 6, color: '#94a3b8', fontSize: 12 }}>
-                          Winner: {winners || '—'}
-                        </div>
-                        <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-                          {results
-                            .slice()
-                            .sort((a: any, b: any) => (b.points || 0) - (a.points || 0))
-                            .map((r: any) => (
-                              <div key={`${s.id}-${r.player_profile_id}`} style={{
-                                background: 'rgba(17, 24, 39, 0.55)',
-                                border: '1px solid rgba(148, 163, 184, 0.18)',
-                                borderRadius: 8,
-                                padding: '8px 10px',
-                              }}>
-                                <div style={{ color: '#e5e7eb', fontWeight: 600, fontSize: 13 }}>
-                                  {r.player_name}{r.is_winner ? ' 👑' : ''}
-                                </div>
-                                <div style={{ color: '#94a3b8', fontSize: 12 }}>{r.faction}</div>
-                                <div style={{ color: '#fbbf24', fontWeight: 700 }}>{r.points} VP</div>
-                              </div>
-                            ))}
-                        </div>
-                        {s.notes ? (
-                          <div style={{ marginTop: 10, color: '#64748b', fontSize: 12, whiteSpace: 'pre-wrap' }}>{s.notes}</div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
         </>
       )}
     </div>

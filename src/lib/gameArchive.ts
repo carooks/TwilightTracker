@@ -1,5 +1,6 @@
 import { supabaseBrowser, supabaseBrowserConfigError } from './supabaseBrowser';
 import type { GameState } from '../types';
+import { playersAtTarget } from './victory';
 
 export interface CompletedGameRow {
   id: string;
@@ -61,10 +62,11 @@ export async function archiveCompletedGame(
   }
 
   try {
+    // Whoever reached the target wins (ties go by initiative); if nobody did, the VP leader.
     const rankedPlayers = [...gameState.players].sort(
       (a, b) => b.victoryPoints - a.victoryPoints
     );
-    const winner = rankedPlayers[0];
+    const winner = playersAtTarget(gameState)[0] ?? rankedPlayers[0];
 
     const players_summary: PlayerSummarySlot[] = gameState.players.map((p) => ({
       id: p.id,

@@ -1,0 +1,454 @@
+{
+ "agendas": [
+  {
+   "id": "anti-intellectual-revolution",
+   "name": "Anti-Intellectual Revolution",
+   "type": "Law",
+   "elect": "",
+   "for": "After a player researches a technology, he must destroy 1 of his non-fighter ships.",
+   "against": "At the start of the next strategy phase, each player chooses and exhausts 1 planet for each technology he owns.",
+   "notes": "When repealed: Players no longer need to destroy a non-fighter ship when researching technologies.\nDoes affect: Researching technologies in any phase.\nDoes NOT affect: Gaining technologies."
+  },
+  {
+   "id": "archived-secret",
+   "name": "Archived Secret",
+   "type": "Directive",
+   "elect": "Player",
+   "for": "The elected player draws 1 secret objective.",
+   "against": "",
+   "notes": "Regular Secret Objective rules apply (3 total)."
+  },
+  {
+   "id": "armed-forces-standardization",
+   "name": "Armed Forces Standardization",
+   "type": "Directive",
+   "elect": "Player",
+   "for": "The elected player place command tokens from their reinforcements so that they have 3 tokens in their tactic pool, 3 tokens in their fleet pool, and 2 tokens in their strategy pool. They return any excess tokens to their reinforcements.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "arms-reduction",
+   "name": "Arms Reduction",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player destroys all but 2 of his dreadnoughts and all but 4 of his cruisers.",
+   "against": "At the start of the next strategy phase, each player exhausts each of his planets that have a technology specialty.",
+   "notes": "Regular Fleet Capacity ruless apply."
+  },
+  {
+   "id": "articles-of-war",
+   "name": "Articles of War",
+   "type": "Law",
+   "elect": "",
+   "for": "All mechs lose their printed abilities except for Sustain Damage.",
+   "against": "Each player that voted \"For\" gets 3 trade goods.",
+   "notes": ""
+  },
+  {
+   "id": "checks-and-balances",
+   "name": "Checks and Balances",
+   "type": "Law",
+   "elect": "",
+   "for": "When a player chooses a strategy card during the strategy phase, they give that strategy card to another player who does not have 1 (or a player who does not have 2 is a three- or four-player game), if able.",
+   "against": "Each player readies only 3 of their planets at the end of this agenda phase.",
+   "notes": ""
+  },
+  {
+   "id": "clandestine-operations",
+   "name": "Clandestine Operations",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player removes 2 command tokens from their command sheet and return those tokens to their reinforcements.",
+   "against": "Each player removes 1 command token from their fleet pool and returns that token to their reinforcements.",
+   "notes": ""
+  },
+  {
+   "id": "classified-document-leaks",
+   "name": "Classified Document Leaks",
+   "type": "Law",
+   "elect": "Scored Secret Objective\n(When this agenda is revealed, if there are no scored secret objectives, discard this card and reveal another agenda from the top of the deck.)",
+   "for": "The elected secret objective becomes a public objective; place it near the other public objectives in the common play area.",
+   "against": "",
+   "notes": "The chosen SO no longer counts towards the regular limit of 3 SOs for the player who originally scored the SO.\nWHEN REPEALED:\nIF: Original owner has 3 scored SO, they now have 4 scored SO.\nIF: Original owner has less than 3 scored SO, he needs to discard down to a total of 3 scored and unscored.\nIF: Anyone else has scored the publicized SO - they are not affected"
+  },
+  {
+   "id": "colonial-redistribution",
+   "name": "Colonial Redistribution",
+   "type": "Directive",
+   "elect": "Non-Home Planet Other Than Mecatol Rex",
+   "for": "Destroy each unit on the elected planet. Then, the player who controls that planet chooses 1 player with the fewest victory points; that player may place 1 infantry from his reinforcements on the elected planet.",
+   "against": "",
+   "notes": "Taking the planet is optional for the player with fewest victory points.\nCan choose the target of \"Demilitarized Zone\" agenda. Cannot place an infantry on that planet."
+  },
+  {
+   "id": "committee-formation",
+   "name": "Committee Formation",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nBefore players vote on an agenda that requires a player to be elected, the owner of this card may discard this card to choose a player to be elected. Players do not vote on that agenda.",
+   "against": "",
+   "notes": "When repealed: Player can no longer use the law."
+  },
+  {
+   "id": "compensated-disarmament",
+   "name": "Compensated Disarmament",
+   "type": "Directive",
+   "elect": "Planet",
+   "for": "Destroy each ground force on the elected planet; for each unit that was destroyed, the player who control that planet gains 1 trade good.",
+   "against": "",
+   "notes": "GF II roll for survival."
+  },
+  {
+   "id": "conventions-of-war",
+   "name": "Conventions of War",
+   "type": "Law",
+   "elect": "",
+   "for": "Players cannot use BOMBARDMENT against units that are on cultural planets.",
+   "against": "Each player that voted \"Against\" discards all of his action cards.",
+   "notes": "When repealed: Players can use BOMBARDMENT against units that are on cultural planets."
+  },
+  {
+   "id": "covert-legislation",
+   "name": "Covert Legislation",
+   "type": "Directive",
+   "elect": "",
+   "for": "When this agenda is revealed, the speaker draws the next card in the agenda deck but does not reveal it to the other players. Instead, the speaker reads the eligible outcomes aloud (for, against, elect player, etc.); the other players vote for these outcomes as if they were outcomes of this agenda, without knowing their effects.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "economic-equality",
+   "name": "Economic Equality",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player returns all of his trade goods to the supply. Then, each player gains 5 trade goods.",
+   "against": "Each player returns all of his trade goods to the supply.",
+   "notes": "Happens before riders.\nTrade rider comes into effect after the agenda."
+  },
+  {
+   "id": "enforced-travel-ban",
+   "name": "Enforced Travel Ban",
+   "type": "Law",
+   "elect": "",
+   "for": "Alpha and beta wormholes have no effect during movement.",
+   "against": "Destroy each PDS in or adjacent to a system that contains a wormhole.",
+   "notes": "When repealed: Alpha and Beta wormholes have an effect during movement.\nGhost of Creuss are not affected by the restriction."
+  },
+  {
+   "id": "executive-sanctions",
+   "name": "Executive Sanctions",
+   "type": "Law",
+   "elect": "",
+   "for": "Each player can have a maximum of 3 action cards in his hand.",
+   "against": "Each player discards 1 random action card from his hand.",
+   "notes": "When repealed: Each player follows the regular hand-size limit.\nThe Yssaril Tribes are not affected by the limitation."
+  },
+  {
+   "id": "fleet-regulations",
+   "name": "Fleet Regulations",
+   "type": "Law",
+   "elect": "",
+   "for": "Each player cannot have more than 4 tokens in his fleet pool.",
+   "against": "Each player places 1 command token from his reinforcements in his fleet pool.",
+   "notes": "When repealed: Each player can have as many tokens in his fleet pool."
+  },
+  {
+   "id": "galactic-crisis-pact",
+   "name": "Galactic Crisis Pact",
+   "type": "Directive",
+   "elect": "Strategy Card",
+   "for": "Each player may perform the secondary ability of the elected strategy card without spending a command token; command tokens placed by the ability are placed from a player's reinforcements instead.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "homeland-defense-act",
+   "name": "Homeland Defense Act",
+   "type": "Law",
+   "elect": "",
+   "for": "Each player can have any number of PDS units on planets he controls.",
+   "against": "Each player destroys 1 of his PDS units.",
+   "notes": "When repealed: Destroy down to 2 PDS on each planet."
+  },
+  {
+   "id": "imperial-arbiter",
+   "name": "Imperial Arbiter",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nAt the end of the strategy phase, the owner of this card may discard this card to swap 1 of his strategy cards with 1 of another player's strategy cards.",
+   "against": "",
+   "notes": "When repealed: Player can no longer use the card.\nAny TGs on the SC remain with the player that picked the SC first.\nResponse happens in clock-wise order from owner of this card - relevant only if Hacan with Quantum Datahub Node are in play."
+  },
+  {
+   "id": "incentive-program",
+   "name": "Incentive Program",
+   "type": "Directive",
+   "elect": "",
+   "for": "Draw and reveal 1 stage I public objective from the deck and place it near the public objectives.",
+   "against": "Draw and reveal 1 stage II public from the deck and place it near the public objectives.",
+   "notes": "None"
+  },
+  {
+   "id": "ixthian-artifact",
+   "name": "Ixthian Artifact",
+   "type": "Directive",
+   "elect": "",
+   "for": "The speaker rolls 1 die. If the result is 6-10, each player may research 2 technologies. If the result is 1-5, destroy all units in Mecatol Rex's system, and each player with units in systems adjacent to Mecatol Rex's system destroys 3 of his units in each of those systems.",
+   "against": "",
+   "notes": "Follows normal research rules."
+  },
+  {
+   "id": "judicial-abolishment",
+   "name": "Judicial Abolishment",
+   "type": "Directive",
+   "elect": "Law\n(When this agenda is revealed, if there are no laws in play, discard this card and reveal another agenda from the top of the deck.)",
+   "for": "Discard the elected law from play.",
+   "against": "",
+   "notes": "Has the same interaction as \"Repeal Law\"."
+  },
+  {
+   "id": "minister-of-antiquities",
+   "name": "Minister of Antiquities",
+   "type": "Directive",
+   "elect": "Player",
+   "for": "The elected player gains 1 relic.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "minister-of-commerce",
+   "name": "Minister of Commerce",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nAfter the owner of this card replenishes commodities, he gains 1 trade good for each player that is his neighbor.",
+   "against": "",
+   "notes": "When repealed: Player no longer receives TGs when replenishing commodities."
+  },
+  {
+   "id": "minister-of-exploration",
+   "name": "Minister of Exploration",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nWhen the owner of this card gains control of a planet, he gains 1 trade good.",
+   "against": "",
+   "notes": "When repealed: Player no longer gains TGs when gaining control of a planet."
+  },
+  {
+   "id": "minister-of-industry",
+   "name": "Minister of Industry",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nWhen the owner of this card places a space dock in a system, his units in that system may use their PRODUCTION abilities.",
+   "against": "",
+   "notes": "When repealed: Player's units can no longer use PRODUCTION abilities when placing a space dock.\nCan use the PRODUCTION ability of ALL units in the system.\nCannot be used together with effects that \"replace\" units."
+  },
+  {
+   "id": "minister-of-peace",
+   "name": "Minister of Peace",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nAfter a player activates a system that contains 1 or more of a different player's units, the owner of this card may discard this card; immediately end the active player's turn.",
+   "against": "",
+   "notes": "When repealed: Player can no longer use the law."
+  },
+  {
+   "id": "minister-of-policy",
+   "name": "Minister of Policy",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nAt the end of the status phase, the owner of this card draws 1 action card.",
+   "against": "",
+   "notes": "When repealed: Player no longer draws 1 card at end of Status Phase.\nYssaril Tribes: Separate instance of drawing cards"
+  },
+  {
+   "id": "minister-of-sciences",
+   "name": "Minister of Sciences",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nWhen the owner of this card resolves the primary or secondary ability of the \"Technology\" strategy card, he does not need to spend resources to research technology.",
+   "against": "",
+   "notes": "When repealed: Player needs to spend resources when resolving the \"Technology strategy card.\nOther research rules apply."
+  },
+  {
+   "id": "minister-of-war",
+   "name": "Minister of War",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nThe owner of this card may discard this card after performing an action to remove 1 of his command counters from the game board and return it to his reinforcements; then he may perform 1 additional action.",
+   "against": "",
+   "notes": "When repealed: Player can no longer use the law.\nThink of it as \"Unexpected action\" -> Fleet logistics."
+  },
+  {
+   "id": "miscount-disclosed",
+   "name": "Miscount Disclosed",
+   "type": "Directive",
+   "elect": "Law\n(When this agenda is revealed, if there are no laws in play, discard this card and reveal another agenda from the top of the deck.)",
+   "for": "Vote on the elected law as if it were just revealed from the top of the deck.",
+   "against": "",
+   "notes": "Awaiting clarification whether the law is repealed or just outcome changed."
+  },
+  {
+   "id": "mutiny",
+   "name": "Mutiny",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player that voted \"For\" gains 1 victory point.",
+   "against": "Each player that voted \"For\" loses 1 victory point.",
+   "notes": ""
+  },
+  {
+   "id": "new-constitution",
+   "name": "New Constitution",
+   "type": "Directive",
+   "elect": "Law\n(When this agenda is revealed, if there are no laws in play, discard this card and reveal another agenda from the top of the deck.)",
+   "for": "Discard all laws from play. At the start of the next strategy phase, each player exhausts each planet in his home system.",
+   "against": "",
+   "notes": "Has the same interaction as \"Repeal Law\"."
+  },
+  {
+   "id": "nexus-sovereignty",
+   "name": "Nexus Sovereignty",
+   "type": "Law",
+   "elect": "",
+   "for": "Alpha and beta wormholes in the wormhole nexus have no effect during movement.",
+   "against": "Place a gamma wormhole token in the Mecatol Rex system.",
+   "notes": ""
+  },
+  {
+   "id": "political-censure",
+   "name": "Political Censure",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card and 1 victory point.\nThe elected player cannot play action cards.\nIf the owner of this card loses this card, they lose 1 victory point.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "prophecy-of-ixth",
+   "name": "Prophecy of Ixth",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card.\nThe owner of this card applies +1 to the result of his fighter's combat rolls. When the owner of this card uses PRODUCTION, he discards this card unless he produces 2 or more fighters.",
+   "against": "",
+   "notes": "When repealed: Fighters no longer get +1 to combat rolls.\n2 fighters need to be produced for EVERY unit that uses \"PRODUCTION\", including Letani Warriors."
+  },
+  {
+   "id": "public-execution",
+   "name": "Public Execution",
+   "type": "Directive",
+   "elect": "Player",
+   "for": "The elected player discards all of his action cards. If he has the speaker token, he gives it to the player on his left. The elected player cannot vote on any agendas during this agenda phase.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "publicize-weapon-schematics",
+   "name": "Publicize Weapon Schematics",
+   "type": "Law",
+   "elect": "",
+   "for": "If any player owns a war sun technology, all player may ignore all prerequisites on war sun technologies. All war suns lose Sustain Damage.",
+   "against": "Each player that owns a war sun technology discards all of his action cards.",
+   "notes": "When repealed: Players no longer ignore War Sun prerequisites\nTechnology still needs to be researched.\nMuaat's PWS I does NOT count as a WS technology. PWS II does."
+  },
+  {
+   "id": "rearmament-agreement",
+   "name": "Rearmament Agreement",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player places 1 mech from their reinforcements on a planet they control in their home system.",
+   "against": "Each player replaces each of their mechs with 1 infantry from their reinforcements.",
+   "notes": ""
+  },
+  {
+   "id": "regulated-conscription",
+   "name": "Regulated Conscription",
+   "type": "Law",
+   "elect": "",
+   "for": "When a player produces units, he produces only 1 fighter and infantry for its cost instead of 2.",
+   "against": "",
+   "notes": "When repealed: When a player produces units, he NO longer produces only 1 fighter and infantry for its cost instead of 2."
+  },
+  {
+   "id": "representative-government",
+   "name": "Representative Government",
+   "type": "Law",
+   "elect": "",
+   "for": "Players cannot exhaust planets to cast votes during the agenda phase; each player may cast 1 vote on each agenda instead. Players cannot cast additional votes.",
+   "against": "At the start of the next strategy phase, each player that voted \"Against\" exhausts all of their cultural planets.",
+   "notes": ""
+  },
+  {
+   "id": "research-grant-reallocation",
+   "name": "Research Grant Reallocation",
+   "type": "Directive",
+   "elect": "Player",
+   "for": "The elected player gains any 1 technology of their choice. Then, for each prerequisite on that technology, they remove 1 token from their fleet pool and return it to their reinforcements.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "search-warrant",
+   "name": "Search Warrant",
+   "type": "Law",
+   "elect": "Player",
+   "for": "The elected player gains this card and draws 2 secret objectives.\nThe owner of this card plays with their secret objectives revealed.",
+   "against": "",
+   "notes": ""
+  },
+  {
+   "id": "seed-of-an-empire",
+   "name": "Seed of an Empire",
+   "type": "Directive",
+   "elect": "",
+   "for": "The player with the most victory points gains 1 victory point.",
+   "against": "The player with the fewest victory points gains 1 victory point.",
+   "notes": "In case of a tie, all elligible players gain the VP."
+  },
+  {
+   "id": "shared-research",
+   "name": "Shared Research",
+   "type": "Law",
+   "elect": "",
+   "for": "Each player's units can move through nebulae.",
+   "against": "Each player places a command token from his reinforcements in his home system, if able.",
+   "notes": "When repealed: Each player's units follow regular nebulae units.\nIf a player does not have CC in reinforcements, he does not place CC in the home system from elsewhere."
+  },
+  {
+   "id": "swords-to-plowshares",
+   "name": "Swords to Plowshares",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player destroys half of his infantry on each planet he controls, rounded up. Then, each player gains trade goods equal to the number of his infantry that were destroyed.",
+   "against": "Each player places 1 infantry from his reinforcements on each planet he controls.",
+   "notes": "GF IIs roll for survival."
+  },
+  {
+   "id": "unconventional-measures",
+   "name": "Unconventional Measures",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player that voted \"For\" draws 2 action cards.",
+   "against": "Each player that voted \"For\" discards all of his action cards.",
+   "notes": "Regular hand size limit applies."
+  },
+  {
+   "id": "wormhole-reconstruction",
+   "name": "Wormhole Reconstruction",
+   "type": "Law",
+   "elect": "",
+   "for": "All systems that contain either an alpha or beta wormhole are adjacent to each other.",
+   "against": "Each player places a command token from his reinforcements in each system that contains a wormhole and 1 or more of his ships.",
+   "notes": "When repealed: Systems that contain an alpha wormhole are NO longer adjacent to systems that contain a beta wormhole."
+  },
+  {
+   "id": "wormhole-research",
+   "name": "Wormhole Research",
+   "type": "Directive",
+   "elect": "",
+   "for": "Each player who has 1 or more ships in a system that contains a wormhole may research 1 technology. Then, destroy all ships in systems that contain an alpha or beta wormhole.",
+   "against": "Each player that voted \"Against\" removes 1 command token from his command sheet and returns it to his reinforcements.",
+   "notes": "Regular research rules apply.\nOne technology regardless if one player has ships in more than 1 system that contains a wormhole.\nGhost of Creuss Delta Wormhole applies for the technology.\nGhost of Creuss Delta Wormhole does not require players to destroy ships."
+  }
+ ]
+}

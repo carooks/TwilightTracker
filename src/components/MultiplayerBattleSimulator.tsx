@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Player, CombatUnit, CombatStep } from '../types';
-import { BattleCanvas } from './BattleCanvasPixi';
+import { BattleCanvas } from './BattleCanvas';
 import { CasualtyAssignment } from './CasualtyAssignment';
 import { useBattleSync } from '../hooks/useBattleSync';
 import { useAudio } from '../hooks/useAudio';
@@ -43,7 +43,7 @@ function countCombatHits(rolls: number[], fleet: CombatUnit[]): number {
   for (const unit of fleet) {
     for (let i = 0; i < unit.attack; i++) {
       const roll = rolls[dieIndex];
-      if (roll != null && roll <= unit.combat) {
+      if (roll != null && roll >= unit.combat) {
         hits++;
       }
       dieIndex++;
@@ -402,7 +402,7 @@ function DiceRoller({
       const diceUpToThis = fleet.slice(0, i + 1).reduce((s, u) => s + u.attack, 0);
       return idx < diceUpToThis;
     });
-    return unitIndex >= 0 && roll <= fleet[unitIndex].combat;
+    return unitIndex >= 0 && roll >= fleet[unitIndex].combat;
   }).length;
 
   return (
@@ -489,7 +489,7 @@ function DiceRoller({
                 const diceUpToThis = fleet.slice(0, i + 1).reduce((s, u) => s + u.attack, 0);
                 return idx < diceUpToThis;
               });
-              const isHit = unitIndex >= 0 && roll <= fleet[unitIndex].combat;
+              const isHit = unitIndex >= 0 && roll >= fleet[unitIndex].combat;
               return (
                 <div
                   key={idx}
@@ -960,7 +960,7 @@ export function MultiplayerBattleSimulator({
             if (totalDice > 0) {
               const isAttackerTurn = !afbRolls.attacker.length;
               const isMyTurn = isAttackerTurn && currentPlayerId === selectedAttacker;
-              const hits = afbRolls.attacker.filter((r) => r <= 9).length;
+              const hits = afbRolls.attacker.filter((r) => r >= 9).length;
 
               return (
                 <div style={{ marginBottom: '15px', padding: '10px', background: 'rgba(255, 110, 199, 0.1)', borderRadius: '4px' }}>
@@ -1021,7 +1021,7 @@ export function MultiplayerBattleSimulator({
                               width: '30px',
                               height: '30px',
                               borderRadius: '4px',
-                              background: roll <= 9 ? '#4ade80' : '#6b7280',
+                              background: roll >= 9 ? '#4ade80' : '#6b7280',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
@@ -1051,7 +1051,7 @@ export function MultiplayerBattleSimulator({
             if (totalDice > 0) {
               const isDefenderTurn = afbRolls.attacker.length > 0 && !afbRolls.defender.length;
               const isMyTurn = isDefenderTurn && currentPlayerId === selectedDefender;
-              const hits = afbRolls.defender.filter((r) => r <= 9).length;
+              const hits = afbRolls.defender.filter((r) => r >= 9).length;
 
               return (
                 <div style={{ marginBottom: '15px', padding: '10px', background: 'rgba(184, 184, 255, 0.1)', borderRadius: '4px' }}>
@@ -1115,7 +1115,7 @@ export function MultiplayerBattleSimulator({
                               width: '30px',
                               height: '30px',
                               borderRadius: '4px',
-                              background: roll <= 9 ? '#4ade80' : '#6b7280',
+                              background: roll >= 9 ? '#4ade80' : '#6b7280',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
@@ -1152,15 +1152,15 @@ export function MultiplayerBattleSimulator({
                 ⚠️ Remove Casualties:
               </div>
               <div style={{ fontSize: '13px', color: '#b8b8ff' }}>
-                Attacker: Remove {Math.min(afbRolls.defender.filter(r => r <= 9).length, defenderFleet.filter(u => u.type === 'Fighter').length)} fighters
+                Attacker: Remove {Math.min(afbRolls.defender.filter(r => r >= 9).length, defenderFleet.filter(u => u.type === 'Fighter').length)} fighters
               </div>
               <div style={{ fontSize: '13px', color: '#b8b8ff' }}>
-                Defender: Remove {Math.min(afbRolls.attacker.filter(r => r <= 9).length, attackerFleet.filter(u => u.type === 'Fighter').length)} fighters
+                Defender: Remove {Math.min(afbRolls.attacker.filter(r => r >= 9).length, attackerFleet.filter(u => u.type === 'Fighter').length)} fighters
               </div>
               <button
                 onClick={() => {
-                  const attackerHits = afbRolls.defender.filter(r => r <= 9).length;
-                  const defenderHits = afbRolls.attacker.filter(r => r <= 9).length;
+                  const attackerHits = afbRolls.defender.filter(r => r >= 9).length;
+                  const defenderHits = afbRolls.attacker.filter(r => r >= 9).length;
                   
                   // Remove fighters from attacker fleet
                   let removed = 0;
@@ -1209,7 +1209,7 @@ export function MultiplayerBattleSimulator({
             const totalDice = spcUnits.reduce((sum, u) => sum + (u.spaceCannon?.dice || 0), 0);
             if (totalDice > 0) {
               const isMyTurn = currentPlayerId === selectedDefender;
-              const hits = spaceCannonRolls.defender.filter((r) => r <= (spcUnits[0]?.spaceCannon?.hit || 6)).length;
+              const hits = spaceCannonRolls.defender.filter((r) => r >= (spcUnits[0]?.spaceCannon?.hit || 6)).length;
 
               return (
                 <div style={{ marginBottom: '15px', padding: '10px', background: 'rgba(184, 184, 255, 0.1)', borderRadius: '4px' }}>
@@ -1270,7 +1270,7 @@ export function MultiplayerBattleSimulator({
                               width: '30px',
                               height: '30px',
                               borderRadius: '4px',
-                              background: roll <= (spcUnits[0]?.spaceCannon?.hit || 6) ? '#4ade80' : '#6b7280',
+                              background: roll >= (spcUnits[0]?.spaceCannon?.hit || 6) ? '#4ade80' : '#6b7280',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
@@ -1304,11 +1304,11 @@ export function MultiplayerBattleSimulator({
                 ⚠️ Remove Casualties:
               </div>
               <div style={{ fontSize: '13px', color: '#b8b8ff' }}>
-                Attacker: Remove {Math.min(spaceCannonRolls.defender.filter(r => r <= 6).length, attackerFleet.filter(u => u.attack > 0).length)} units (your choice)
+                Attacker: Remove {Math.min(spaceCannonRolls.defender.filter(r => r >= 6).length, attackerFleet.filter(u => u.attack > 0).length)} units (your choice)
               </div>
               <button
                 onClick={() => {
-                  const hits = spaceCannonRolls.defender.filter(r => r <= 6).length;
+                  const hits = spaceCannonRolls.defender.filter(r => r >= 6).length;
                   
                   // Remove units from attacker fleet (non-sustain first)
                   let removed = 0;

@@ -1,11 +1,15 @@
 import { Player } from '../types';
 import { allStrategyCardsAssigned } from '../gameLogic';
 import { useAudio } from '../hooks/useAudio';
+import { StrategyCardReference } from './reference/StrategyCardReference';
+import { holdersByCard } from '../lib/strategyHolders';
 
 interface StrategyPhasePanelProps {
   players: Player[];
   onUpdateStrategyCard: (playerId: string, card: string) => void;
   onBeginActionPhase: () => void;
+  thundersEdge: boolean;
+  onToggleThundersEdge: (next: boolean) => void;
 }
 
 const STRATEGY_CARDS = [
@@ -19,7 +23,13 @@ const STRATEGY_CARDS = [
   { value: '8', label: '8 - Imperial' },
 ];
 
-export function StrategyPhasePanel({ players, onUpdateStrategyCard, onBeginActionPhase }: StrategyPhasePanelProps) {
+export function StrategyPhasePanel({
+  players,
+  onUpdateStrategyCard,
+  onBeginActionPhase,
+  thundersEdge,
+  onToggleThundersEdge,
+}: StrategyPhasePanelProps) {
   const canBeginAction = allStrategyCardsAssigned(players);
   const audio = useAudio();
 
@@ -145,6 +155,17 @@ export function StrategyPhasePanel({ players, onUpdateStrategyCard, onBeginActio
           All players must have strategy cards assigned
         </p>
       )}
+
+      <details style={{ marginTop: '20px' }}>
+        <summary style={{ cursor: 'pointer', color: '#fbbf24', fontWeight: 600 }}>Strategy card text</summary>
+        <div style={{ marginTop: '12px' }}>
+          <StrategyCardReference
+            holders={holdersByCard(players)}
+            thundersEdge={thundersEdge}
+            onToggleThundersEdge={onToggleThundersEdge}
+          />
+        </div>
+      </details>
     </div>
   );
 }

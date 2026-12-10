@@ -43,14 +43,18 @@ export function computeAutomaticAwards(gameState: GameState): AwardAssignment[] 
   const assignments: AwardAssignment[] = [];
   const { players, battles, objectives } = gameState;
 
+  // Only players who actually took turns can win the turn-speed awards.
+  // (Seeding reduce with players[0] broke these awards whenever the first
+  // player had zero turns: their 0/0 average is NaN and never compares.)
+  const playersWithTurns = players.filter(p => p.totalTurns > 0);
+
   // Fastest player (average turn time)
-  const fastestPlayer = players
-    .filter(p => p.totalTurns > 0)
+  const fastestPlayer = playersWithTurns
     .reduce((best, current) => {
       const currentAvg = current.totalTimeMs / current.totalTurns;
       const bestAvg = best.totalTimeMs / best.totalTurns;
       return currentAvg < bestAvg ? current : best;
-    }, players[0]);
+    }, playersWithTurns[0]);
 
   if (fastestPlayer && fastestPlayer.totalTurns > 0) {
     const avgTime = Math.round(fastestPlayer.totalTimeMs / fastestPlayer.totalTurns / 1000);
@@ -62,13 +66,12 @@ export function computeAutomaticAwards(gameState: GameState): AwardAssignment[] 
   }
 
   // Slowest player (average turn time)
-  const slowestPlayer = players
-    .filter(p => p.totalTurns > 0)
+  const slowestPlayer = playersWithTurns
     .reduce((worst, current) => {
       const currentAvg = current.totalTimeMs / current.totalTurns;
       const worstAvg = worst.totalTimeMs / worst.totalTurns;
       return currentAvg > worstAvg ? current : worst;
-    }, players[0]);
+    }, playersWithTurns[0]);
 
   if (slowestPlayer && slowestPlayer.totalTurns > 0) {
     const avgTime = Math.round(slowestPlayer.totalTimeMs / slowestPlayer.totalTurns / 1000);

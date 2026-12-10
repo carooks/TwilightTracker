@@ -67,50 +67,6 @@ function ensureSupabaseConfigured(): void {
   }
 }
 
-async function registerRoomCodeWithBridge(roomCode: string, roomId?: string | null) {
-  const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
-  if (!bridgeUrl) return;
-
-  try {
-    const res = await fetch(`${bridgeUrl}/api/rooms/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        roomCode,
-        roomId: roomId || undefined,
-        source: 'supabase',
-      }),
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      console.warn('[Bridge] Failed to register room code:', res.status, text);
-    }
-  } catch (e) {
-    // Best-effort only; multiplayer should still work even if bridge is down.
-    console.warn('[Bridge] Could not register room code:', e);
-  }
-}
-
-async function probeBridgeForLegacyRoom(roomCode: string): Promise<{ exists: boolean; detail?: any }>{
-  const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
-  if (!bridgeUrl) return { exists: false };
-
-  try {
-    const res = await fetch(`${bridgeUrl}/api/rooms?roomcode=${encodeURIComponent(roomCode)}`, {
-      headers: { 'Content-Type': 'application/json' },
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) return { exists: false, detail: data };
-    if (data && typeof data === 'object' && (data.code || data.roomCode)) {
-      return { exists: true, detail: data };
-    }
-    return { exists: false, detail: data };
-  } catch {
-    return { exists: false };
-  }
-}
-
 export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
   const [isConnected, setIsConnected] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<
@@ -161,9 +117,6 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
 
       if (playerError) throw playerError;
 
-      // Best-effort: register the room code with the hardware bridge so controllers can discover/join it.
-      await registerRoomCodeWithBridge(roomCode, roomData.id);
-
       setPlayerId(hostPlayerId);
       setRoomId(roomData.id);
       roomCodeRef.current = roomCode;
@@ -191,18 +144,6 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
         .single();
 
       if (roomError || !roomData) {
-        // Common real-world failure mode: the host created a room on the legacy Railway backend
-        // (in-memory /api/rooms/create), but this frontend is configured for Supabase multiplayer.
-        // In that case, the Supabase lookup fails even though Railway logs show room creation.
-        const probe = await probeBridgeForLegacyRoom(normalizedCode).catch(() => ({ exists: false } as any));
-        if (probe?.exists) {
-          throw new Error(
-            `Room ${normalizedCode} exists on the Railway legacy API, but this site is using Supabase multiplayer. ` +
-            `Create/join rooms from the same system (use the Netlify host screen to create a Supabase room, ` +
-            `or switch your deployment back to the legacy Railway multiplayer).`
-          );
-        }
-
         throw new Error('Room not found');
       }
 
@@ -258,9 +199,6 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
       setPlayerId(newPlayerId);
       setRoomId(roomData.id);
       roomCodeRef.current = normalizedCode;
-
-      // Best-effort: refresh registration so controllers can still see the room after restarts.
-      await registerRoomCodeWithBridge(normalizedCode, roomData.id);
 
       // Subscribe to room updates
       await subscribeToRoom(roomData.id, normalizedCode, newPlayerId, playerName);

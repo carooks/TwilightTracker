@@ -2,29 +2,33 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { GameState, Objective, Battle, Turn, Agenda } from '../types';
 import { useGameTimer, formatTime } from '../hooks/useGameTimer';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
-import { useHardwareBridge } from '../hooks/useHardwareBridge';
+import { useControllerChannel } from '../hooks/useControllerChannel';
+import { loadTableCode, saveTableCode, type ControllerPress } from '../lib/controllerChannel';
 import { useAudio } from '../hooks/useAudio';
 import { useControllerBindings } from '../hooks/useControllerBindings';
-import { PlayerRow } from './PlayerRow';
 import { ObjectivesModal } from './ObjectivesModal';
-import { PhaseSelector } from './PhaseSelector';
-import { BattlesPanel } from './BattlesPanel';
-import { ChartsPanel } from './ChartsPanel';
-import { DataExportPanel } from './DataExportPanel';
-import { RoundSummaryPanel } from './RoundSummaryPanel';
-import { QuickStats } from './QuickStats';
+import { lazyNamed, LoadingPanel, Suspense } from '../lib/lazyNamed';
+import { TrackerHeader } from './tracker/TrackerHeader';
+import { ObjectiveRelayPanel } from './tracker/ObjectiveRelayPanel';
+import { GameMetricsPanel } from './tracker/GameMetricsPanel';
+import { PlayersTable } from './tracker/PlayersTable';
+import { ActionLogTab } from './tracker/ActionLogTab';
+import { ObjectivesLog } from './tracker/ObjectivesLog';
 import { KeyboardShortcutsHelp } from './KeyboardShortcutsHelp';
-import { RulebookViewer } from './RulebookViewer';
 import { QuickReferenceCard } from './QuickReferenceCard';
 import { EndGameAwardsModal } from './EndGameAwardsModal';
 import { PhaseChecklistPanel } from './PhaseChecklistPanel';
 import { ObjectiveLibrary, ObjectiveCard } from './ObjectiveLibrary';
 import { StrategyPhasePanel } from './StrategyPhasePanel';
+import { StrategyCardReference } from './reference/StrategyCardReference';
+import { holdersByCard } from '../lib/strategyHolders';
+import { LawsInPlay } from './reference/LawsInPlay';
+import { playersAtTarget, vpTarget } from '../lib/victory';
+import { VictoryDialog } from './dialogs/VictoryDialog';
 import { StatusPhasePanel } from './StatusPhasePanel';
-import { AgendaPhasePanel } from './AgendaPhasePanel';
+import { AgendaPhasePanel, type NewAgendaInput } from './AgendaPhasePanel';
 import { HardwareControllerPanel } from './HardwareControllerPanel';
 import { ObjectiveNotifications } from './ObjectiveNotifications';
-import { MyGamesTab } from './MyGamesTab';
 import type { AuthState } from '../hooks/useSupabaseAuth';
 import { archiveCompletedGame } from '../lib/gameArchive';
 import {
@@ -34,6 +38,15 @@ import {
   resetPlayerPasses,
   deriveTurnOrder,
 } from '../gameLogic';
+
+
+// Heavier tabs are split out of the main bundle and loaded on first open.
+const BattlesPanel = lazyNamed(() => import('./BattlesPanel'), 'BattlesPanel');
+const ChartsPanel = lazyNamed(() => import('./ChartsPanel'), 'ChartsPanel');
+const DataExportPanel = lazyNamed(() => import('./DataExportPanel'), 'DataExportPanel');
+const RoundSummaryPanel = lazyNamed(() => import('./RoundSummaryPanel'), 'RoundSummaryPanel');
+const RulebookViewer = lazyNamed(() => import('./RulebookViewer'), 'RulebookViewer');
+const MyGamesTab = lazyNamed(() => import('./MyGamesTab'), 'MyGamesTab');
 
 interface GameTrackerProps {
   gameState: GameState;
@@ -50,7 +63,7 @@ interface GameTrackerProps {
   };
 }
 
-type TabView = 'tracker' | 'battles' | 'analytics' | 'rounds' | 'data' | 'history';
+type TabView = 'tracker' | 'battles' | 'analytics' | 'rounds' | 'log' | 'data' | 'history';
 
 interface HistoryState {
   state: GameState;
@@ -62,7 +75,6 @@ export function GameTracker({
   gameState,
   onUpdateGameState,
   onNewGame,
-  roomCode,
   auth,
   onOpenLogin,
   toast,
@@ -81,22 +93,27 @@ export function GameTracker({
   const [showRulebook, setShowRulebook] = useState(false);
   const [showQuickRef, setShowQuickRef] = useState(false);
   const [showEndGameModal, setShowEndGameModal] = useState(false);
-  const [showObjectiveLibrary, setShowObjectiveLibrary] = useState(false);
-  const [serverMetrics, setServerMetrics] = useState<any | null>(null);
-  const [serverMetricsError, setServerMetricsError] = useState<string | null>(null);
-  const [serverMetricsLoading, setServerMetricsLoading] = useState(false);
-  const [diagnosticsToken, setDiagnosticsToken] = useState(() => {
-    try {
-      return sessionStorage.getItem('diagnosticsToken') || '';
-    } catch {
-      return '';
+  const [victoryPlayerId, setVictoryPlayerId] = useState<string | null>(null);
+
+  // Announce the win once when someone reaches the target; clear it if their points drop back.
+  const leaderAtTarget = playersAtTarget(gameState)[0]?.id ?? null;
+  useEffect(() => {
+    if (leaderAtTarget && gameState.victoryAnnounced !== leaderAtTarget) {
+      setVictoryPlayerId(leaderAtTarget);
+      onUpdateGameState({ victoryAnnounced: leaderAtTarget });
+    } else if (!leaderAtTarget && gameState.victoryAnnounced) {
+      onUpdateGameState({ victoryAnnounced: null });
     }
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaderAtTarget, gameState.victoryAnnounced]);
+  const [showObjectiveLibrary, setShowObjectiveLibrary] = useState(false);
   const [objectiveLibraryContext, setObjectiveLibraryContext] = useState<{
     playerId: string | null;
     mode: 'score' | 'browse' | 'reveal';
   }>({ playerId: null, mode: 'browse' });
   const [hardwareEnabled, setHardwareEnabled] = useState(false);
+  const [controllerTableCode, setControllerTableCode] = useState(() => loadTableCode());
+  const [lastControllerPress, setLastControllerPress] = useState<ControllerPress | null>(null);
   
   const audio = useAudio();
   const controllerBindingsHook = useControllerBindings({ enabled: hardwareEnabled });
@@ -631,27 +648,23 @@ export function GameTracker({
     }
   }, [controllerBindings, getCurrentPlayer, handlePass]);
 
-  const handleControllerBound = useCallback((controllerId: string, playerBindings: Record<number, string>) => {
-    console.log('[Hardware] Controller bound:', controllerId, playerBindings);
-    
-    // Update using the persistent hook
-    controllerBindingsHook.saveBindings({
-      ...controllerBindings,
-      [controllerId]: playerBindings,
-    });
-
-    saveToHistory(`Controller bound (${controllerId})`);
-
-    toast.success(`Controller ${controllerId} bound to players`);
-  }, [toast, controllerBindings, controllerBindingsHook, saveToHistory]);
-
-  // Use hardware bridge hook
-  const { isConnected: hardwareConnected } = useHardwareBridge({
+  // Listen for wireless controller presses on the table's Supabase channel
+  const {
+    status: hardwareStatus,
+    error: hardwareError,
+    sendTestPress,
+  } = useControllerChannel({
+    tableCode: controllerTableCode,
+    enabled: hardwareEnabled,
     onAdvanceTurn: handleHardwareAdvanceTurn,
     onPass: handleHardwarePass,
-    onControllerBound: handleControllerBound,
-    enabled: hardwareEnabled,
+    onPress: setLastControllerPress,
   });
+
+  const handleTableCodeChange = useCallback((code: string) => {
+    const saved = saveTableCode(code);
+    if (saved) setControllerTableCode(saved);
+  }, []);
 
   // Register controller binding
   const handleBindController = useCallback((controllerId: string, playerBindings: Record<number, string>) => {
@@ -710,22 +723,28 @@ export function GameTracker({
   }, [gameState.agendaUnlocked, saveToHistory, handlePhaseChange, toast]);
 
   // Add agenda
-  const handleAddAgenda = useCallback((title: string, type: 'Law' | 'Directive' | 'Other', result: string) => {
+  const handleAddAgenda = useCallback((input: NewAgendaInput) => {
     const newAgenda: Agenda = {
       id: `agenda_${Date.now()}_${Math.random()}`,
       roundNumber: gameState.currentRound,
-      title,
-      type,
-      result,
       timestamp: Date.now(),
+      ...input,
     };
 
     onUpdateGameState({
       agendas: [...gameState.agendas, newAgenda],
     });
 
-    toast.success(`Agenda "${title}" added!`);
+    toast.success(`Agenda "${input.title}" recorded`);
   }, [gameState.currentRound, gameState.agendas, onUpdateGameState, toast]);
+
+  const handleRepealLaw = useCallback((agendaId: string) => {
+    const law = gameState.agendas.find((a) => a.id === agendaId);
+    onUpdateGameState({
+      agendas: gameState.agendas.map((a) => (a.id === agendaId ? { ...a, repealedRound: gameState.currentRound } : a)),
+    });
+    if (law) toast.success(`"${law.title}" is no longer in play`);
+  }, [gameState.agendas, gameState.currentRound, onUpdateGameState, toast]);
 
   // End Agenda Phase and start next round
   const handleEndAgendaPhase = useCallback(() => {
@@ -940,7 +959,7 @@ export function GameTracker({
   }, [gameState.currentTurnStartTime]);
 
   // Tab navigation
-  const tabs: TabView[] = ['tracker', 'battles', 'analytics', 'rounds', 'history', 'data'];
+  const tabs: TabView[] = ['tracker', 'battles', 'analytics', 'rounds', 'log', 'history', 'data'];
   const handleNextTab = useCallback(() => {
     const currentIndex = tabs.indexOf(activeTab);
     const nextIndex = (currentIndex + 1) % tabs.length;
@@ -978,40 +997,6 @@ export function GameTracker({
     (sum, p) => sum + p.totalTimeMs,
     0
   );
-
-  const fetchServerMetrics = useCallback(async () => {
-    const bridgeUrl = import.meta.env.VITE_HARDWARE_BRIDGE_API || 'http://localhost:3001';
-    setServerMetricsLoading(true);
-    setServerMetricsError(null);
-
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (diagnosticsToken.trim()) headers['x-diagnostics-token'] = diagnosticsToken.trim();
-
-      const response = await fetch(`${bridgeUrl}/api/metrics`, { headers });
-      const data = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        const msg = (data && (data.error || data.message)) || `HTTP ${response.status}`;
-        setServerMetrics(null);
-        setServerMetricsError(msg);
-        return;
-      }
-
-      setServerMetrics(data);
-    } catch (err) {
-      setServerMetrics(null);
-      setServerMetricsError((err as Error).message);
-    } finally {
-      setServerMetricsLoading(false);
-    }
-  }, [diagnosticsToken]);
-
-  useEffect(() => {
-    if (!showMetrics) return;
-    if (!roomCode) return; // host-only
-    fetchServerMetrics();
-  }, [showMetrics, roomCode, fetchServerMetrics]);
 
   const speakerPlayer = gameState.speakerPlayerId
     ? gameState.players.find((p) => p.id === gameState.speakerPlayerId)
@@ -1060,323 +1045,54 @@ export function GameTracker({
   }, [gameState, handleAddObjective, onUpdateGameState]);
 
   return (
-    <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto' }}>
+    <div className="tracker-page" style={{ maxWidth: '1400px', margin: '0 auto' }}>
       {/* Header */}
-      <div
-        className="ns-panel ns-fade-in"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '20px',
-        }}
-      >
-        <div>
-          <img 
-            src="/9224dbde-3065-4484-8d40-f953c290859f.png" 
-            alt="Nightfall Sovereigns" 
-            style={{ 
-              height: '60px', 
-              marginBottom: '10px',
-              filter: 'drop-shadow(0 0 15px rgba(251, 191, 36, 0.3))'
-            }} 
-          />
-          <div style={{ fontSize: '18px', marginBottom: '10px', color: '#e5e7eb' }}>
-            <strong>Round:</strong> {gameState.currentRound} |{' '}
-            <strong>Total Time:</strong> {formatTime(totalGameTimeMs)}
-          </div>
-
-          <div style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '10px',
-            alignItems: 'center',
-            marginBottom: '10px',
-            color: '#e5e7eb',
-          }}>
-            <div style={{ fontSize: '14px' }}>
-              <strong>Speaker:</strong>{' '}
-              <span style={{ color: speakerPlayer?.color || '#9ca3af' }}>
-                {speakerPlayer ? speakerPlayer.name : '—'}
-              </span>
-            </div>
-            <select
-              value={gameState.speakerPlayerId ?? ''}
-              onChange={(e) => {
-                const next = e.target.value;
-                onUpdateGameState({ speakerPlayerId: next ? next : null });
-              }}
-              style={{
-                backgroundColor: '#0b1020',
-                color: '#e5e7eb',
-                border: '1px solid var(--ns-border-subtle)',
-                borderRadius: '8px',
-                padding: '8px 10px',
-                fontSize: '14px',
-                cursor: 'pointer',
-              }}
-              aria-label="Set speaker"
-            >
-              <option value="">— No speaker —</option>
-              {gameState.players.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={() => onUpdateGameState({ speakerPlayerId: null })}
-              className="ns-button ns-button--ghost"
-              style={{ padding: '8px 10px', fontSize: '0.875rem' }}
-              disabled={!gameState.speakerPlayerId}
-              title="Clear speaker"
-            >
-              Clear
-            </button>
-          </div>
-
-          <PhaseSelector
-            currentPhase={gameState.currentPhase}
-            onPhaseChange={handlePhaseChange}
-          />
-        </div>
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
-          {/* Primary Actions */}
-          <button
-            onClick={handleNextRound}
-            className="ns-button ns-button--primary ns-glow"
-            style={{ fontSize: '0.95rem' }}
-          >
-            ▶ Next Round
-          </button>
-          
-          {/* Utilities */}
-          <button
-            onClick={() => {
-              setObjectiveLibraryContext({ playerId: null, mode: 'reveal' });
-              setShowObjectiveLibrary(true);
-            }}
-            className="ns-button"
-            style={{
-              background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.75), rgba(124, 58, 237, 0.85))',
-              borderColor: 'rgba(139, 92, 246, 0.9)',
-            }}
-          >
-            📜 Objectives
-          </button>
-          <button
-            onClick={() => setShowMetrics(!showMetrics)}
-            className="ns-button"
-          >
-            {showMetrics ? '👁️ Hide' : '📊'} Metrics
-          </button>
-          <button
-            onClick={handleUndo}
-            disabled={history.length === 0}
-            className="ns-button ns-button--ghost"
-          >
-            ↶ Undo ({history.length})
-          </button>
-          
-          {/* References */}
-          <button
-            onClick={() => setShowQuickRef(true)}
-            className="ns-button ns-button--ghost"
-          >
-            📚 F1
-          </button>
-          <button
-            onClick={() => setShowRulebook(true)}
-            className="ns-button ns-button--ghost"
-          >
-            📖 F2
-          </button>
-          
-          {/* Danger Zone */}
-          <div style={{ 
-            borderLeft: '1px solid var(--ns-border-subtle)', 
-            paddingLeft: '10px', 
-            marginLeft: '5px',
-            display: 'flex',
-            gap: '10px'
-          }}>
-            <button
-              onClick={() => setShowEndGameModal(true)}
-              className="ns-button ns-button--warning"
-              style={{
-                background: 'linear-gradient(135deg, rgba(251, 191, 36, 0.85), rgba(245, 158, 11, 0.95))',
-                boxShadow: '0 0 20px rgba(251, 191, 36, 0.4)',
-              }}
-            >
-              🏁 End Game
-            </button>
-            {onOpenLogin && (
-              <button
-                onClick={onOpenLogin}
-                className="ns-button ns-button--ghost"
-                title={auth?.user ? 'Signed in — manage account' : 'Sign in to claim games & track legacy stats'}
-                style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-              >
-                {auth?.user
-                  ? `● ${auth.profile?.display_name ?? auth.user.email}`
-                  : '○ Sign In'}
-              </button>
-            )}
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Are you sure you want to start a new game? Current game will be lost.'
-                  )
-                ) {
-                  onNewGame();
-                }
-              }}
-              className="ns-button ns-button--danger"
-            >
-              🔄 New
-            </button>
-          </div>
-        </div>
-      </div>
-
+      <TrackerHeader
+        gameState={gameState}
+        onUpdateGameState={onUpdateGameState}
+        onNewGame={onNewGame}
+        auth={auth}
+        onOpenLogin={onOpenLogin}
+        totalGameTimeMs={totalGameTimeMs}
+        speakerPlayer={speakerPlayer}
+        history={history}
+        showMetrics={showMetrics}
+        setShowMetrics={setShowMetrics}
+        setShowEndGameModal={setShowEndGameModal}
+        setShowObjectiveLibrary={setShowObjectiveLibrary}
+        setShowQuickRef={setShowQuickRef}
+        setShowRulebook={setShowRulebook}
+        setObjectiveLibraryContext={setObjectiveLibraryContext}
+        handleNextRound={handleNextRound}
+        handleUndo={handleUndo}
+        handlePhaseChange={handlePhaseChange}
+      />
       {/* Objective Relay */}
-      <div
-        className="ns-panel"
-        style={{
-          marginBottom: '20px',
-          padding: '14px 16px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '10px',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-          <div style={{ color: '#e5e7eb', fontWeight: 700 }}>
-            Objective Relay
-          </div>
-          <div style={{ color: '#9ca3af', fontSize: '13px' }}>
-            Tap objectives in the library to reveal/hide.
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 360px' }}>
-            <div style={{ color: '#a78bfa', fontWeight: 700, marginBottom: '6px' }}>Revealed</div>
-            {objectiveRelay.revealedObjectives.length === 0 ? (
-              <div style={{ color: '#64748b', fontSize: '13px' }}>No objectives revealed.</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {objectiveRelay.revealedObjectives.map((o) => (
-                  <div key={o.objectiveName} style={{ color: '#e5e7eb', fontSize: '13px' }}>
-                    {o.objectiveName} <span style={{ color: '#9ca3af' }}>({o.vpValue} VP, {o.type})</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div style={{ flex: '1 1 460px' }}>
-            <div style={{ color: '#14b8a6', fontWeight: 700, marginBottom: '6px' }}>Pending Requests</div>
-            {pendingObjectiveRequests.length === 0 ? (
-              <div style={{ color: '#64748b', fontSize: '13px' }}>No pending requests.</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {pendingObjectiveRequests.map((r) => {
-                  const player = gameState.players.find((p) => p.id === r.playerId);
-                  return (
-                    <div
-                      key={r.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--ns-border-subtle)',
-                        backgroundColor: 'rgba(11, 16, 32, 0.6)',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <div style={{ color: '#e5e7eb', fontSize: '13px' }}>
-                        <span style={{ color: player?.color || '#9ca3af', fontWeight: 700 }}>{player?.name || r.playerId}</span>
-                        {' '}requested{' '}
-                        <span style={{ fontWeight: 700 }}>{r.objectiveName}</span>
-                        <span style={{ color: '#9ca3af' }}> ({r.vpValue} VP, {r.type})</span>
-                      </div>
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button
-                          onClick={() => handleApproveObjectiveRequest(r.id)}
-                          className="ns-button ns-button--primary"
-                          style={{ padding: '8px 10px', fontSize: '0.85rem' }}
-                        >
-                          Approve
-                        </button>
-                        <button
-                          onClick={() => handleRejectObjectiveRequest(r.id)}
-                          className="ns-button ns-button--ghost"
-                          style={{ padding: '8px 10px', fontSize: '0.85rem' }}
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
+      <ObjectiveRelayPanel
+        gameState={gameState}
+        objectiveRelay={objectiveRelay}
+        pendingObjectiveRequests={pendingObjectiveRequests}
+        handleApproveObjectiveRequest={handleApproveObjectiveRequest}
+        handleRejectObjectiveRequest={handleRejectObjectiveRequest}
+      />
       {/* Tab Navigation */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '12px',
-          marginBottom: '20px',
-          padding: '0.75rem',
-          background: 'linear-gradient(to right, rgba(15, 23, 42, 0.6), rgba(17, 24, 39, 0.6))',
-          borderRadius: 'var(--ns-radius-lg)',
-          border: '1px solid var(--ns-border-subtle)',
-          backdropFilter: 'blur(10px)',
-        }}
-      >
-        {(['tracker', 'battles', 'analytics', 'rounds', 'history', 'data'] as TabView[]).map((tab) => (
+      <div className="hud-tabs">
+        {([
+          { id: 'tracker', label: 'Play', hint: 'Turn tracker & phase controls' },
+          { id: 'battles', label: 'Battles', hint: 'Log and simulate battles' },
+          { id: 'analytics', label: 'Analytics', hint: 'Charts and time metrics' },
+          { id: 'rounds', label: 'Rounds', hint: 'Per-round summaries' },
+          { id: 'log', label: 'Log', hint: 'Full action history' },
+          { id: 'history', label: 'History', hint: 'Legacy games & claim your slots' },
+          { id: 'data', label: 'Save / Load', hint: 'Export / import game data' },
+        ] as { id: TabView; label: string; hint: string }[]).map(({ id: tab, label, hint }) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            style={{
-              padding: '0.5rem 1.25rem',
-              fontSize: '0.875rem',
-              fontWeight: activeTab === tab ? '600' : '500',
-              letterSpacing: '0.05em',
-              background: activeTab === tab 
-                ? 'linear-gradient(135deg, rgba(168, 85, 247, 0.9), rgba(34, 211, 238, 0.9))'
-                : 'transparent',
-              color: activeTab === tab ? '#fdfdfd' : 'var(--ns-text-muted)',
-              border: activeTab === tab ? '1px solid rgba(248, 250, 252, 0.6)' : '1px solid transparent',
-              borderRadius: 'var(--ns-radius-pill)',
-              cursor: 'pointer',
-              textTransform: 'capitalize',
-              transition: 'all var(--ns-transition-med)',
-              boxShadow: activeTab === tab ? 'var(--ns-shadow-glow)' : 'none',
-            }}
-            onMouseEnter={(e) => {
-              if (activeTab !== tab) {
-                e.currentTarget.style.color = 'var(--ns-text-main)';
-                e.currentTarget.style.borderColor = 'var(--ns-border-bright)';
-              }
-            }}
-            onMouseLeave={(e) => {
-              if (activeTab !== tab) {
-                e.currentTarget.style.color = 'var(--ns-text-muted)';
-                e.currentTarget.style.borderColor = 'transparent';
-              }
-            }}
+            title={hint}
+            className={`hud-tab${activeTab === tab ? ' hud-tab--active' : ''}`}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </div>
@@ -1412,52 +1128,19 @@ export function GameTracker({
             onBindController={handleBindController}
             hardwareEnabled={hardwareEnabled}
             onToggleHardware={setHardwareEnabled}
-            hardwareConnected={hardwareConnected}
+            hardwareStatus={hardwareStatus}
+            hardwareError={hardwareError}
+            tableCode={controllerTableCode}
+            onTableCodeChange={handleTableCodeChange}
+            lastPress={lastControllerPress}
+            onTestPress={sendTestPress}
             onExportBindings={controllerBindingsHook.exportBindings}
             onImportBindings={controllerBindingsHook.importBindings}
             onClearBindings={controllerBindingsHook.clearBindings}
-            roomCode={roomCode}
             activePlayerId={getCurrentPlayer()?.id}
           />
 
-          {/* Action Log */}
-          <div
-            className="ns-panel"
-            style={{ marginBottom: '16px' }}
-          >
-            <h3 style={{ marginTop: 0, marginBottom: '10px' }}>Action Log</h3>
-            {history.length === 0 ? (
-              <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.9rem' }}>
-                No actions yet.
-              </div>
-            ) : (
-              <div style={{ maxHeight: '220px', overflow: 'auto' }}>
-                {history
-                  .slice()
-                  .reverse()
-                  .map((item, idx) => (
-                    <div
-                      key={`${item.timestamp}-${idx}`}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                        padding: '6px 0',
-                        borderBottom: '1px solid var(--ns-border-subtle)',
-                      }}
-                    >
-                      <div style={{ color: 'var(--ns-text-main)' }}>{item.action}</div>
-                      <div style={{ color: 'var(--ns-text-muted)', fontSize: '0.85rem', whiteSpace: 'nowrap' }}>
-                        {new Date(item.timestamp).toLocaleTimeString()}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
-
-          {/* Quick Stats Dashboard */}
-          <QuickStats gameState={gameState} />
+          {/* Quick Stats moved into the Metrics panel; Action Log moved into the Log tab. */}
 
           <PhaseChecklistPanel
             gameState={gameState}
@@ -1472,6 +1155,8 @@ export function GameTracker({
               players={gameState.players}
               onUpdateStrategyCard={handleUpdateStrategyCard}
               onBeginActionPhase={handleBeginActionPhase}
+              thundersEdge={gameState.thundersEdgeCards !== false}
+              onToggleThundersEdge={(next) => onUpdateGameState({ thundersEdgeCards: next })}
             />
           )}
 
@@ -1570,6 +1255,15 @@ export function GameTracker({
                   </div>
                 )}
               </div>
+              <details className="ns-panel" style={{ padding: '12px 16px', marginBottom: '16px' }}>
+                <summary style={{ cursor: 'pointer', color: '#fbbf24', fontWeight: 600 }}>Strategy card text</summary>
+                <div style={{ marginTop: '12px' }}>
+                  <StrategyCardReference
+                    holders={holdersByCard(gameState.players)}
+                    thundersEdge={gameState.thundersEdgeCards !== false}
+                  />
+                </div>
+              </details>
             </>
           )}
 
@@ -1590,249 +1284,42 @@ export function GameTracker({
             <AgendaPhasePanel
               currentRound={gameState.currentRound}
               agendas={gameState.agendas}
+              players={gameState.players}
               onAddAgenda={handleAddAgenda}
+              onRepealLaw={handleRepealLaw}
               onEndAgendaPhase={handleEndAgendaPhase}
             />
           )}
 
       {/* Metrics Section */}
       {showMetrics && (
-        <div
-          style={{
-            padding: '20px',
-            backgroundColor: '#0b1020',
-            border: '1px solid #374151',
-            borderRadius: '8px',
-            marginBottom: '20px',
-          }}
-        >
-          <h2 style={{ marginTop: 0, color: '#e5e7eb' }}>Game Metrics</h2>
-
-          {/* Host-only Server Metrics */}
-          {roomCode && (
-            <div style={{
-              backgroundColor: '#111827',
-              border: '1px solid #374151',
-              borderRadius: '8px',
-              padding: '12px',
-              marginBottom: '16px',
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ color: '#fbbf24', fontWeight: 700 }}>
-                  Server Metrics
-                </div>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <input
-                    type="password"
-                    value={diagnosticsToken}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setDiagnosticsToken(value);
-                      try {
-                        sessionStorage.setItem('diagnosticsToken', value);
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                    placeholder="Diagnostics token (prod only)"
-                    style={{
-                      padding: '6px 10px',
-                      backgroundColor: '#0f1419',
-                      border: '1px solid #374151',
-                      borderRadius: '6px',
-                      color: '#e5e7eb',
-                      fontSize: '12px',
-                      minWidth: '220px',
-                    }}
-                  />
-                  <button
-                    onClick={fetchServerMetrics}
-                    disabled={serverMetricsLoading}
-                    className="ns-button"
-                    style={{ fontSize: '0.85rem' }}
-                  >
-                    {serverMetricsLoading ? 'Refreshing…' : 'Refresh'}
-                  </button>
-                </div>
-              </div>
-
-              {serverMetricsError && (
-                <div style={{ marginTop: '10px', color: '#fca5a5', fontSize: '12px' }}>
-                  {serverMetricsError}
-                </div>
-              )}
-
-              {serverMetrics && (
-                <div style={{
-                  marginTop: '10px',
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                  gap: '10px',
-                  color: '#cbd5e1',
-                  fontSize: '12px',
-                }}>
-                  <div><strong>Uptime:</strong> {serverMetrics.uptimeSeconds ?? '—'}s</div>
-                  <div><strong>Requests:</strong> {serverMetrics.requestsTotal ?? '—'}</div>
-                  <div><strong>5xx:</strong> {serverMetrics.errors5xxTotal ?? '—'}</div>
-                  <div><strong>p95:</strong> {serverMetrics.latencyMs?.p95 ?? '—'}ms</div>
-                  <div><strong>Avg:</strong> {serverMetrics.latencyMs?.avg ? Math.round(serverMetrics.latencyMs.avg) : '—'}ms</div>
-                  <div><strong>Commit:</strong> {serverMetrics.railway?.gitCommitSha ? String(serverMetrics.railway.gitCommitSha).slice(0, 7) : '—'}</div>
-                </div>
-              )}
+        <GameMetricsPanel
+          gameState={gameState}
+          totalGameTimeMs={totalGameTimeMs}
+          totalTableTime={totalTableTime}
+        />
+      )}
+      {/* Players Table */}
+      <PlayersTable
+        gameState={gameState}
+        orderedPlayers={orderedPlayers}
+        currentPlayer={currentPlayer}
+        setSelectedPlayerId={setSelectedPlayerId}
+        handleSetCurrentPlayer={handleSetCurrentPlayer}
+        handleAdjustVP={handleAdjustVP}
+        vpTarget={vpTarget(gameState)}
+        onChangeVpTarget={(target) => onUpdateGameState({ vpTarget: target, victoryAnnounced: null })}
+      />
+          {gameState.currentPhase !== 'Agenda' && (
+            <div style={{ marginTop: '16px' }}>
+              <LawsInPlay agendas={gameState.agendas} onRepeal={handleRepealLaw} hideWhenEmpty />
             </div>
           )}
-
-          <div style={{ marginBottom: '15px', color: '#9ca3af' }}>
-            <strong style={{ color: '#fbbf24' }}>Total Game Time:</strong> {formatTime(totalGameTimeMs)}
-          </div>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ backgroundColor: '#1f2937', color: 'white' }}>
-                <th style={{ padding: '10px', textAlign: 'left', borderBottom: '2px solid #374151' }}>Player</th>
-                <th style={{ padding: '10px', textAlign: 'center', borderBottom: '2px solid #374151' }}>
-                  Total Time
-                </th>
-                <th style={{ padding: '10px', textAlign: 'center', borderBottom: '2px solid #374151' }}>
-                  Avg Turn
-                </th>
-                <th style={{ padding: '10px', textAlign: 'center', borderBottom: '2px solid #374151' }}>
-                  % of Table Time
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {gameState.players.map((player) => {
-                const percentage =
-                  totalTableTime > 0
-                    ? ((player.totalTimeMs / totalTableTime) * 100).toFixed(1)
-                    : '0.0';
-                const avgTurn =
-                  player.totalTurns > 0
-                    ? player.totalTimeMs / player.totalTurns
-                    : 0;
-
-                return (
-                  <tr key={player.id} style={{ backgroundColor: '#111827' }}>
-                    <td style={{ padding: '10px', borderBottom: '1px solid #374151', color: '#e5e7eb' }}>
-                      {player.name}
-                    </td>
-                    <td
-                      style={{
-                        padding: '10px',
-                        borderBottom: '1px solid #374151',
-                        textAlign: 'center',
-                        color: '#9ca3af',
-                      }}
-                    >
-                      {formatTime(player.totalTimeMs)}
-                    </td>
-                    <td
-                      style={{
-                        padding: '10px',
-                        borderBottom: '1px solid #374151',
-                        textAlign: 'center',
-                        color: '#9ca3af',
-                      }}
-                    >
-                      {formatTime(avgTurn)}
-                    </td>
-                    <td
-                      style={{
-                        padding: '10px',
-                        borderBottom: '1px solid #374151',
-                        textAlign: 'center',
-                        color: '#06b6d4',
-                      }}
-                    >
-                      {percentage}%
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {/* Players Table */}
-      <div className="ns-panel" style={{ overflowX: 'auto', padding: 0, marginTop: '20px' }}>
-        <table className="ns-table">
-          <thead>
-            <tr>
-              <th style={{ textAlign: 'left' }}>Player</th>
-              <th style={{ textAlign: 'left' }}>Faction</th>
-              <th style={{ textAlign: 'center' }}>VP</th>
-              <th style={{ textAlign: 'center' }}>Public Obj</th>
-              <th style={{ textAlign: 'center' }}>Secret Obj</th>
-              <th style={{ textAlign: 'center' }}>Turns</th>
-              <th style={{ textAlign: 'center' }}>Total Time</th>
-              <th style={{ textAlign: 'center' }}>Avg Turn</th>
-              <th style={{ textAlign: 'center' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {orderedPlayers.map((player) => {
-              const originalIndex = gameState.players.findIndex(p => p.id === player.id);
-              const isCurrentPlayer = player.id === currentPlayer.id;
-              return (
-                <PlayerRow
-                  key={player.id}
-                  player={player}
-                  isCurrentPlayer={isCurrentPlayer}
-                  onOpenObjectives={() => setSelectedPlayerId(player.id)}
-                  onSetCurrentPlayer={() => handleSetCurrentPlayer(originalIndex)}
-                  onAdjustVP={(amount) => handleAdjustVP(player.id, amount)}
-                />
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-          {/* Objectives Log */}
-          <div style={{ marginTop: '30px' }}>
-            <h2>Objectives Log</h2>
-            {gameState.objectives.length === 0 ? (
-              <p style={{ color: '#666' }}>No objectives scored yet</p>
-            ) : (
-              <div style={{ maxHeight: '300px', overflow: 'auto' }}>
-                {[...gameState.objectives]
-                  .reverse()
-                  .map((obj) => {
-                    const player = gameState.players.find(
-                      (p) => p.id === obj.playerId
-                    );
-                    if (!player) return null;
-
-                    return (
-                      <div
-                        key={obj.id}
-                        style={{
-                          padding: '10px',
-                          marginBottom: '8px',
-                          backgroundColor:
-                            obj.type === 'public' ? '#E3F2FD' : '#FFF3E0',
-                          borderRadius: '4px',
-                          borderLeft: `4px solid ${
-                            obj.type === 'public' ? '#2196F3' : '#FF9800'
-                          }`,
-                        }}
-                      >
-                        <strong>Round {obj.roundScored}</strong> – {player.name} (
-                        {player.faction}) scored{' '}
-                        <strong>
-                          {obj.type === 'public' ? 'Public' : 'Secret'}: {obj.name}
-                        </strong>{' '}
-                        (+{obj.vpValue} VP)
-                      </div>
-                    );
-                  })}
-              </div>
-            )}
-          </div>
+          <ObjectivesLog gameState={gameState} />
         </>
       )}
 
+      <Suspense fallback={<LoadingPanel />}>
       {/* Battles Tab */}
       {activeTab === 'battles' && (
         <BattlesPanel
@@ -1854,6 +1341,8 @@ export function GameTracker({
       {/* Rounds Tab */}
       {activeTab === 'rounds' && <RoundSummaryPanel gameState={gameState} />}
 
+      {/* Log Tab */}
+      {activeTab === 'log' && <ActionLogTab history={history} />}
       {/* Data Export/Import Tab */}
       {activeTab === 'data' && (
         <DataExportPanel
@@ -1877,6 +1366,7 @@ export function GameTracker({
           </div>
         </div>
       )}
+      </Suspense>
 
       {/* Objectives Modal (works across all tabs) */}
       {selectedPlayer && (
@@ -1912,7 +1402,23 @@ export function GameTracker({
       <QuickReferenceCard isOpen={showQuickRef} onClose={() => setShowQuickRef(false)} />
 
       {/* Rulebook Viewer */}
-      <RulebookViewer isOpen={showRulebook} onClose={() => setShowRulebook(false)} />
+      {showRulebook && (
+        <Suspense fallback={null}>
+          <RulebookViewer isOpen={showRulebook} onClose={() => setShowRulebook(false)} />
+        </Suspense>
+      )}
+
+      {victoryPlayerId && (
+        <VictoryDialog
+          player={gameState.players.find((p) => p.id === victoryPlayerId)}
+          target={vpTarget(gameState)}
+          onShowAwards={() => {
+            setVictoryPlayerId(null);
+            setShowEndGameModal(true);
+          }}
+          onKeepPlaying={() => setVictoryPlayerId(null)}
+        />
+      )}
 
       {/* End Game Awards Modal */}
       <EndGameAwardsModal 
