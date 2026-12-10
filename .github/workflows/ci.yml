@@ -27,7 +27,3 @@ jobs:
 
       - name: Test (root)
         run: npm test
-
-      - name: Install (server)
-        working-directory: server
-        run: npm ci
