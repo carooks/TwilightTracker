@@ -38,7 +38,8 @@ other device the usual way.
   request never counts twice. Without it, repeats within 0.4 s are dropped.
 - The payload is the same body the old Railway `/api/button` endpoint took.
 
-This replaced the Railway bridge (`server/`), which has been removed.
+This replaced the Railway bridge (`server/`), which has been removed. Its REST
+endpoints live on as a Supabase function; see CONTROLLER_REST_API.md.
 
 ## Setup
 
@@ -85,6 +86,13 @@ touching the hardware, and watch **Last press** to see what the site received.
 
 Only one device at the table should have controllers enabled; every enabled
 device acts on each press.
+
+## Apps that use the old REST API
+
+The old Railway endpoints (`POST /api/button`, the `/api/rooms/...` actions and
+the rest) are back as the Supabase function `ti4-api`, so an app written for
+them only needs a new base URL plus the table code. See
+[CONTROLLER_REST_API.md](CONTROLLER_REST_API.md).
 
 ## Optional: Raspberry Pi relay
 

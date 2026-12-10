@@ -1,1 +1,3 @@
+# Old controller REST API (Supabase function ti4-api); must come before the SPA fallback
+/api/*  https://ciozoffrxftmlsnhdzcn.supabase.co/functions/v1/ti4-api/api/:splat  200
 /*    /index.html   200
