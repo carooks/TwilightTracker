@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { getSupabaseBrowserClient, supabaseBrowserConfigError } from '../lib/supabaseBrowser';
 import type { RealtimeChannel } from '@supabase/supabase-js';
+import { createLatestWriter, isOwnEcho, stampState } from '../lib/gameStateSync';
 
 // Local aliases to keep the hook code readable while enforcing the browser-only boundary.
 const getSupabaseClient = getSupabaseBrowserClient;
@@ -274,6 +275,9 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
         },
         async (payload) => {
           if (payload.new && 'state_json' in payload.new) {
+            // Our own write coming back: we already have it (or something newer),
+            // and applying it late would roll the game back.
+            if (isOwnEcho(payload.new.state_json)) return;
             // Emit game state update event
             window.dispatchEvent(new CustomEvent('gameStateUpdate', {
               detail: payload.new.state_json
@@ -499,25 +503,41 @@ export function useSupabaseMultiplayer(): UseSupabaseMultiplayerReturn {
     }
   }, [roomId]);
 
+  // One write at a time, newest wins, stamped so this tab can ignore its own
+  // Realtime echoes (see lib/gameStateSync.ts).
+  const writerRef = useRef<{ roomId: string; write: (state: any) => Promise<void> } | null>(null);
+
   const updateGameState = useCallback(async (gameState: any) => {
     if (!roomId) return;
 
     try {
       ensureSupabaseConfigured();
-      const supabase = getSupabaseClient();
-      // Upsert game state
-      await supabase
-        .from('game_states')
-        .upsert({
-          room_id: roomId,
-          state_json: gameState,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'room_id'
-        });
     } catch (error) {
       console.error('Error updating game state:', error);
+      return;
     }
+
+    if (!writerRef.current || writerRef.current.roomId !== roomId) {
+      const targetRoomId = roomId;
+      writerRef.current = {
+        roomId: targetRoomId,
+        write: createLatestWriter(async (state: any) => {
+          const supabase = getSupabaseClient();
+          const { error } = await supabase
+            .from('game_states')
+            .upsert({
+              room_id: targetRoomId,
+              state_json: state,
+              updated_at: new Date().toISOString()
+            }, {
+              onConflict: 'room_id'
+            });
+          if (error) throw error;
+        }),
+      };
+    }
+
+    await writerRef.current.write(stampState(gameState));
   }, [roomId]);
 
   const sendAction = useCallback(async (action: string, data: any = {}) => {
