@@ -148,6 +148,18 @@ describe('legacy REST API (ti4-api edge function)', () => {
     expect(saved.speakerPlayerId).toBeNull();
   });
 
+  it('stamps its writes so the host does not mistake them for its own echoes', async () => {
+    const { api, states } = fakeDeps();
+    states.set('room-1', {
+      players: [{ id: 'p1', name: 'Alice' }, { id: 'p2', name: 'Bob' }],
+      currentPhase: 'Lobby',
+      currentPlayerIndex: 0,
+      _sync: { client: 'host-tab', seq: 7 },
+    });
+    expect((await api(post('/api/rooms/ABC234/speaker/set', { playerId: 'p2' }))).status).toBe(200);
+    expect((states.get('room-1') as { _sync: Json })._sync.client).toBe('ti4-api');
+  });
+
   it('respects Action-phase turn order and skips passed players', async () => {
     const { api, states } = fakeDeps();
     states.set('room-1', {

@@ -281,6 +281,12 @@ export function routePath(pathname: string): string {
 }
 
 export function createApi(deps: ApiDeps) {
+  // Mark every write as ours. The host ignores Realtime echoes stamped with its
+  // own tab id, so without this an API change made on top of a host-stamped
+  // state would be ignored by the host (see src/lib/gameStateSync.ts).
+  const saveState = (roomId: string, state: Json) =>
+    deps.saveState(roomId, { ...state, _sync: { client: 'ti4-api', seq: deps.now() } });
+
   function requireDb() {
     if (deps.configError) {
       throw new HttpError(501, {
@@ -296,11 +302,11 @@ export function createApi(deps: ApiDeps) {
     if (existing && typeof existing === 'object') {
       const loaded = existing as State;
       // Older seeds gave the host a seat; take it away before anyone acts on it.
-      if (removeHostSeats(loaded)) await deps.saveState(roomId, loaded);
+      if (removeHostSeats(loaded)) await saveState(roomId, loaded);
       return loaded;
     }
     const state = createMinimalGameStateFromPlayers(await deps.listPlayers(roomId));
-    await deps.saveState(roomId, state);
+    await saveState(roomId, state);
     return state;
   }
 
@@ -324,7 +330,7 @@ export function createApi(deps: ApiDeps) {
 
   async function save(roomId: string, state: State) {
     try {
-      await deps.saveState(roomId, state);
+      await saveState(roomId, state);
     } catch (e) {
       throw new HttpError(500, { success: false, error: (e as Error).message || 'Failed to update game state' });
     }
@@ -608,7 +614,7 @@ export function createApi(deps: ApiDeps) {
         if ('color' in patch) sp.color = patch.color;
         if (readyVal !== undefined) sp.isReady = readyVal;
         if (hostVal !== undefined) sp.isHost = hostVal;
-        await deps.saveState(roomId, state);
+        await saveState(roomId, state);
       }
     }
     return json(200, { success: true, kind: 'supabase', roomCode, roomId, playerId });
